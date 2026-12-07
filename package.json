@@ -18,7 +18,7 @@
   "devDependencies": {
     "happy-dom": "21.0.4",
     "playwright": "1.65.1",
-    "vite": "8.4.0"
+    "vite": "8.4.1"
   },
   "description": "A lightweight self-hosted WhatsApp companion"
 }
