@@ -6,7 +6,9 @@ export function outboxStorage(){
   if(!globalThis.indexedDB){reject(Error('No IndexedDB'));return}
   const request=indexedDB.open('wisp-outbox-v1',1);
   request.onupgradeneeded=()=>request.result.createObjectStore('messages',{keyPath:'id'});
-  request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);request.onblocked=()=>reject(Error('Outbox storage blocked'));
+  request.onsuccess=()=>resolve(request.result);
+  // Clear the cache so a later open() can retry after a transient block.
+  request.onerror=()=>{database=null;reject(request.error)};request.onblocked=()=>{database=null;reject(Error('Outbox storage blocked'))};
  });
  const fallback=()=>{try{return JSON.parse(localStorage.getItem('wisp.outbox.v1')||'[]')}catch{return []}};
  const fallbackWrite=rows=>{try{localStorage.setItem('wisp.outbox.v1',JSON.stringify(rows))}catch{/* memory remains usable */}};

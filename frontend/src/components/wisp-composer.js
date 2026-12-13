@@ -97,11 +97,18 @@ export class WispComposer extends LitElement {
     }finally{if(sessionDrafts.get(chat).serverRevision===serverRevision)sessionDrafts.update(chat,{preparingImage:false})}
   }
   removeImage() { if (!this.draft.sending) sessionDrafts.update(this.chatId, { image: null, error: '' }); }
+  _imageLoaded(e, url) {
+    // Capture intrinsic size when the preview decodes so send() stays
+    // synchronous and can never read a not-yet-decoded <img>.
+    if (this.draft.image?.url !== url) return;
+    const img = e.target;
+    this._imageSize = { url, width: img.naturalWidth, height: img.naturalHeight };
+  }
   async send() {
     const chat = this.chatId, draft = this.draft, text = draft.text.trim();
     if (this.blocked || !chat || draft.sending || draft.preparingImage || (!text && !draft.image)) return;
-    const preview=this.querySelector('.image-draft img');
-    const image=draft.image?{file:draft.image.file,width:preview?.naturalWidth||0,height:preview?.naturalHeight||0}:null;
+    const size = draft.image && this._imageSize?.url === draft.image.url ? this._imageSize : null;
+    const image = draft.image ? { file: draft.image.file, width: size?.width || 0, height: size?.height || 0 } : null;
     const {done}=sessionOutbox.enqueue({chatId:chat,text,reply:draft.reply,image,serverRevision:draft.serverRevision});
     sessionDrafts.update(chat,{text:'',reply:null,image:null,error:''});
     this.closePicker();this._hideCompletion();
@@ -120,7 +127,7 @@ export class WispComposer extends LitElement {
   render() {
     const d = this.draft;
     return html`<div class="composer-wrap">
-      ${d.image ? html`<div class="image-draft"><img src=${d.image.url} alt="Image to send"><div><b>${d.sending?'Sending image…':'Image ready to send'}</b><small>${(d.image.file.size / 1024 / 1024).toFixed(1)} MiB · PNG/JPEG · max. 10 MiB</small></div><button type="button" aria-label="Remove image" title="Remove image" ?disabled=${d.sending || this.blocked} @click=${this.removeImage}>${icon('close')}</button></div>` : null}
+      ${d.image ? html`<div class="image-draft"><img src=${d.image.url} alt="Image to send" @load=${e=>this._imageLoaded(e,d.image.url)}><div><b>${d.sending?'Sending image…':'Image ready to send'}</b><small>${(d.image.file.size / 1024 / 1024).toFixed(1)} MiB · PNG/JPEG · max. 10 MiB</small></div><button type="button" aria-label="Remove image" title="Remove image" ?disabled=${d.sending || this.blocked} @click=${this.removeImage}>${icon('close')}</button></div>` : null}
       ${d.preparingImage||d.sending?html`<div class="send-progress" role="status"><span class="sync-spinner" aria-hidden="true"></span>${d.preparingImage?'Preparing photo…':d.image?'Sending image… Uploading and waiting for WhatsApp confirmation.':'Sending message…'}</div>`:null}
       ${d.reply ? html`<div class="reply-draft"><div><b>Reply to ${d.reply.sender_name}</b><span>${d.reply.body || mediaLabel(d.reply.type)}</span></div>${replyThumbnail(d.reply)}<button type="button" aria-label="Cancel reply" title="Cancel reply (Escape)" ?disabled=${d.sending || this.blocked} @click=${this.cancelReply}>${icon('close')}</button></div>` : null}
       <div id="emojiPicker" class="emoji-picker" ?hidden=${!this.pickerOpen}>

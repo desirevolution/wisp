@@ -2,12 +2,12 @@ package whatsapp
 
 import (
 	"context"
-	"fmt"
 	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 	buspkg "wisp/internal/events"
+	"log"
 	"wisp/internal/model"
 )
 
@@ -26,7 +26,7 @@ func (s *Service) onEdit(e *events.Message) bool {
 	}
 	if p == nil || p.GetType() != waE2E.ProtocolMessage_MESSAGE_EDIT {
 		if e.IsEdit || e.Info.Edit == types.EditAttributeMessageEdit {
-			fmt.Printf("[edit] ignored message=%s reason=missing_protocol from_me=%t\n", e.Info.ID, e.Info.IsFromMe)
+			log.Printf("[edit] ignored message=%s reason=missing_protocol from_me=%t\n", e.Info.ID, e.Info.IsFromMe)
 			return true
 		}
 		return false
@@ -78,9 +78,9 @@ func (s *Service) onEdit(e *events.Message) bool {
 	}
 	change := model.MessageEdit{ChatID: chat.String(), MessageID: key.GetID(), TimestampMS: ts, Body: body, Type: kind, MentionJIDs: messageMentionJIDs(edited), Raw: raw}
 	if changed, err := s.store.SaveEdit(change); err != nil {
-		fmt.Printf("[edit] save failed message=%s: %v\n", key.GetID(), err)
+		log.Printf("[edit] save failed message=%s: %v\n", key.GetID(), err)
 	} else if changed {
-		fmt.Printf("[edit] applied message=%s from_me=%t\n", key.GetID(), e.Info.IsFromMe)
+		log.Printf("[edit] applied message=%s from_me=%t\n", key.GetID(), e.Info.IsFromMe)
 		s.publishEdit(ctx, chat.String(), key.GetID())
 	}
 	return true
@@ -102,7 +102,7 @@ func (s *Service) decorateEditHistory(ctx context.Context, chat string, history 
 func (s *Service) publishEdit(ctx context.Context, chat, id string) {
 	state, err := s.EditState(ctx, chat, id)
 	if err != nil {
-		fmt.Printf("[edit] load failed: %v\n", err)
+		log.Printf("[edit] load failed: %v\n", err)
 		return
 	}
 	if state.EditedAt > 0 {

@@ -9,7 +9,12 @@ self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const requests = SHELL.map(url => new Request(url, { cache: 'reload', redirect: 'error' }));
     const cache = await caches.open(CACHE);
-    await cache.addAll(requests);
+    // One missing shell asset (e.g. a 404 mid-deploy) must not abort the whole
+    // install: push and offline would stay on the old worker until the next
+    // successful visit.
+    await Promise.all(requests.map(async request => {
+      try { await cache.add(request); } catch (error) { console.warn('Shell asset not cacheable', request.url, error); }
+    }));
   })());
 });
 
@@ -82,8 +87,10 @@ self.addEventListener('notificationclick', event => {
 self.addEventListener('pushsubscriptionchange', event => {
   event.waitUntil((async () => {
     // Browsers differ in support. The foreground app also reconciles on resume.
-    const sub = event.newSubscription || (event.oldSubscription &&
-      await self.registration.pushManager.subscribe(event.oldSubscription.options));
+    const sub = event.newSubscription || await (async () => {
+      try { return await self.registration.pushManager.subscribe(event.oldSubscription.options); }
+      catch (error) { console.warn('Push re-subscription failed', error); return null; }
+    })();
     if (!sub) return;
     async function sync(method, body) {
       const response = await fetch('/api/push/subscribe', {

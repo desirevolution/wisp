@@ -262,12 +262,12 @@ func (s *Service) publish(suffix string, qos byte, retained bool, value any) {
 		return
 	}
 	if c == nil || !c.IsConnectionOpen() {
-		if suffix == "message" {
-			s.mu.Lock()
-			s.diagnostics.SkippedOffline++
-			s.mu.Unlock()
-			log.Printf("[mqtt] event=message_skipped reason=offline")
-		}
+		// Count every dropped publish, not only messages, so the offline
+		// diagnostic reflects what was actually lost.
+		s.mu.Lock()
+		s.diagnostics.SkippedOffline++
+		s.mu.Unlock()
+		log.Printf("[mqtt] event=message_skipped reason=offline suffix=%s", suffix)
 		return
 	}
 	s.publishFor(c, suffix, qos, retained, value)
@@ -339,7 +339,6 @@ func (s *Service) recoverStopped() {
 		s.Reload()
 	}
 }
-func (s *Service) run(ch <-chan events.Event) { s.runEvents(ch, nil) }
 func (s *Service) runEvents(messages, connections <-chan events.Event) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()

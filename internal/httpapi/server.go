@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net/http"
 	"os"
 	"path"
@@ -75,7 +76,7 @@ func (s *Server) queueVisibleMedia(messageID, kind, status string) {
 			s.mediaQueueMu.Unlock()
 		}()
 		if err := s.wa.EnsureMedia(messageID); err != nil {
-			fmt.Printf("[media-queue] failed message=%s: %v\n", messageID, err)
+			log.Printf("[media-queue] failed message=%s: %v\n", messageID, err)
 			return
 		}
 	}()
@@ -288,6 +289,9 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := urlDecode(parts[0])
+	// One canonical resolution up front: alias ids (e.g. LID) must reach every
+	// sub-handler, not only the state/edits/deletions/reactions paths.
+	id = s.st.ResolveChat(id)
 	if len(parts) == 2 && parts[1] == "read" {
 		s.markChatRead(w, r, id)
 		return
@@ -304,7 +308,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		}
 		states := []any{}
 		for _, mid := range ids {
-			state, err := s.wa.EditState(r.Context(), s.st.ResolveChat(id), mid)
+			state, err := s.wa.EditState(r.Context(), id, mid)
 			if err != nil {
 				jsonOut(w, 500, map[string]string{"error": err.Error()})
 				return
@@ -315,7 +319,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(parts) == 2 && parts[1] == "deletions" && r.Method == http.MethodGet {
-		rows, err := s.st.Deletions(r.Context(), s.st.ResolveChat(id))
+		rows, err := s.st.Deletions(r.Context(), id)
 		if err != nil {
 			jsonOut(w, 500, map[string]string{"error": err.Error()})
 			return
@@ -331,7 +335,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		}
 		states := []any{}
 		for _, mid := range ids {
-			state, err := s.wa.ReactionState(r.Context(), s.st.ResolveChat(id), mid)
+			state, err := s.wa.ReactionState(r.Context(), id, mid)
 			if err != nil {
 				jsonOut(w, 500, map[string]string{"error": err.Error()})
 				return
@@ -344,7 +348,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	if len(parts) == 4 && parts[1] == "messages" && parts[3] == "reactions" {
 		mid, _ := urlDecode(parts[2])
 		target, err := s.st.MessageByID(mid)
-		if err != nil || target.ChatID != s.st.ResolveChat(id) {
+		if err != nil || target.ChatID != id {
 			jsonOut(w, 404, map[string]string{"error": "Message not found"})
 			return
 		}
@@ -471,7 +475,7 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 	id, _ := urlDecode(p)
 	row, err := s.st.Media(id)
 	if err != nil {
-		fmt.Printf("[media] lookup failed id=%s: %v\n", id, err)
+		log.Printf("[media] lookup failed id=%s: %v\n", id, err)
 		jsonOut(w, 404, map[string]string{"error": "Media not found"})
 		return
 	}
@@ -480,7 +484,7 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 	// on first access, cache it locally, then serve it in this same request.
 	if row.Status != "ready" || !row.Path.Valid {
 		if err := s.wa.EnsureMedia(row.MessageID); err != nil {
-			fmt.Printf("[media] lazy fetch failed id=%s message=%s: %v\n", row.ID, row.MessageID, err)
+			log.Printf("[media] lazy fetch failed id=%s message=%s: %v\n", row.ID, row.MessageID, err)
 			jsonOut(w, 409, map[string]string{"error": err.Error()})
 			return
 		}
@@ -529,7 +533,9 @@ func (s *Server) sse(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Accel-Buffering", "no")
 	writeEvent(w, "connection", s.wa.Status())
 	f.Flush()
-	id, ch := s.bus.Subscribe()
+	// Reliable mailbox: a slow browser client must not lose events (the plain
+	// Subscribe channel drops after 64 pending events). "*" receives every type.
+	id, ch := s.bus.SubscribeReliable("*")
 	defer s.bus.Unsubscribe(id)
 	ping := time.NewTicker(25 * time.Second)
 	defer ping.Stop()

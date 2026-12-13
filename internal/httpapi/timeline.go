@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -18,6 +18,11 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	limit := 50
 	if x, _ := strconv.Atoi(r.URL.Query().Get("limit")); x > 0 {
 		limit = x
+	}
+	// Cap the search result window like the timeline; an oversized limit only
+	// amplifies the full-scan LIKE query.
+	if limit > 200 {
+		limit = 200
 	}
 	out, err := s.st.SearchContext(r.Context(), r.URL.Query().Get("q"), limit, r.URL.Query().Get("chat"))
 	if err != nil {
@@ -75,17 +80,20 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request, id string) {
 	// operation, so they remain the safe place to heal a detected historical gap.
 	const gapHealThreshold = int64(7 * 24 * 60 * 60)
 	const maxGapHealPages = 12
+	// One overall budget for gap heal plus refill: each round-trip waits up to
+	// 15 s, and unbounded healing could hang a single request for minutes.
+	fetchBudget := time.Now().Add(60 * time.Second)
 	if before != nil && r.URL.Query().Get("localOnly") != "1" {
 		if gap, gapErr := s.st.LargestHistoryGap(id, gapHealThreshold); gapErr != nil {
-			fmt.Printf("[history-gap-fill] detect failed chat=%s: %v\n", id, gapErr)
+			log.Printf("[history-gap-fill] detect failed chat=%s: %v\n", id, gapErr)
 		} else if gap != nil {
 			anchorID, anchorTS, lowerTS := gap.UpperID, gap.UpperTS, gap.LowerTS
-			for page := 1; page <= maxGapHealPages && anchorTS > lowerTS; page++ {
+			for page := 1; page <= maxGapHealPages && anchorTS > lowerTS && time.Now().Before(fetchBudget); page++ {
 				ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 				fetchErr := s.wa.FetchOlder(ctx, id, anchorID, anchorTS, limit)
 				cancel()
 				if fetchErr != nil {
-					fmt.Printf("[history-gap-fill] fetch failed chat=%s page=%d: %v\n", id, page, fetchErr)
+					log.Printf("[history-gap-fill] fetch failed chat=%s page=%d: %v\n", id, page, fetchErr)
 					break
 				}
 				pageBefore := anchorTS
@@ -122,12 +130,12 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request, id string) {
 	// A partial Wisp page therefore does not mean history ended. Refill until the
 	// browser has a full visible page or WhatsApp explicitly marks history exhausted.
 	if before != nil && r.URL.Query().Get("localOnly") != "1" {
-		for attempt := 1; len(msgs) < limit && !s.st.HistoryExhausted(id) && attempt <= 3; attempt++ {
+		for attempt := 1; len(msgs) < limit && !s.st.HistoryExhausted(id) && attempt <= 3 && time.Now().Before(fetchBudget); attempt++ {
 			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 			err := s.wa.FetchOlder(ctx, id, beforeID, *before, limit)
 			cancel()
 			if err != nil {
-				fmt.Printf("[history] fetch older failed chat=%s: %v\n", id, err)
+				log.Printf("[history] fetch older failed chat=%s: %v\n", id, err)
 				break
 			}
 			msgs, e = s.st.Messages(id, limit, before, beforeID)

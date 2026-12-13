@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -48,7 +49,7 @@ func (s *Service) normalizeReactionActors(ctx context.Context, chat, id string) 
 		}
 		if !canonical.IsEmpty() && canonical.String() != raw {
 			if err := s.store.MergeReactor(chat, id, raw, canonical.String()); err != nil {
-				fmt.Printf("[reaction] normalize: %v\n", err)
+				log.Printf("[reaction] normalize: %v\n", err)
 			}
 		}
 	}
@@ -126,7 +127,7 @@ func (s *Service) onReaction(e *events.Message) bool {
 		var err error
 		reaction, err = s.client.DecryptReaction(context.Background(), e)
 		if err != nil {
-			fmt.Printf("[reaction] decrypt failed message=%s: %v\n", e.Info.ID, err)
+			log.Printf("[reaction] decrypt failed message=%s: %v\n", e.Info.ID, err)
 			return true
 		}
 	}
@@ -156,7 +157,7 @@ func (s *Service) onReaction(e *events.Message) bool {
 	}
 	raw, err := proto.Marshal(original)
 	if err != nil {
-		fmt.Printf("[reaction] encode: %v\n", err)
+		log.Printf("[reaction] encode: %v\n", err)
 		return true
 	}
 	r := model.Reaction{ChatID: chat, MessageID: reaction.GetKey().GetID(), ActorID: actor.String(), ActorName: name, FromMe: e.Info.IsFromMe, Emoji: reaction.GetText(), TimestampMS: ts, EventID: e.Info.ID, Raw: raw, RawKind: "waE2E.Message"}
@@ -165,7 +166,7 @@ func (s *Service) onReaction(e *events.Message) bool {
 	}
 	s.normalizeReactionActors(ctx, chat, r.MessageID)
 	if changed, err := s.store.SaveReaction(r); err != nil {
-		fmt.Printf("[reaction] save: %v\n", err)
+		log.Printf("[reaction] save: %v\n", err)
 	} else if changed {
 		s.publishReactions(ctx, chat, r.MessageID)
 	}
@@ -198,7 +199,7 @@ func (s *Service) ReactionState(ctx context.Context, chat, id string) (*model.Re
 func (s *Service) publishReactions(ctx context.Context, chat, id string) {
 	state, err := s.ReactionState(ctx, chat, id)
 	if err != nil {
-		fmt.Printf("[reaction] load: %v\n", err)
+		log.Printf("[reaction] load: %v\n", err)
 		return
 	}
 	s.bus.Publish(buspkg.Event{Type: "reaction", Data: state})
@@ -224,14 +225,16 @@ func (s *Service) importReactions(ctx context.Context, chat, id string, w *waWeb
 		}
 		name := s.contactName(ctx, actor, s.store.KnownContactName(ctx, actor.String()))
 		r := model.Reaction{ChatID: chat, MessageID: id, ActorID: actor.String(), ActorName: name, FromMe: fromMe, Emoji: reaction.GetText(), TimestampMS: reaction.GetSenderTimestampMS(), EventID: key.GetID(), Raw: raw, RawKind: "waWeb.Reaction"}
-		s.normalizeReactionActors(ctx, chat, id)
 		if ok, err := s.store.SaveReaction(r); err != nil {
-			fmt.Printf("[reaction] history: %v\n", err)
+			log.Printf("[reaction] history: %v\n", err)
 		} else {
 			changed = changed || ok
 		}
 	}
+	// One normalization per message, not per reaction: each call walks every
+	// stored reaction row of this message.
 	if changed {
+		s.normalizeReactionActors(ctx, chat, id)
 		s.publishReactions(ctx, chat, id)
 	}
 }

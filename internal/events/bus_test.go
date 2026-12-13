@@ -44,3 +44,24 @@ func TestUnsubscribeWhileBacklogged(t *testing.T) {
 	}
 	b.Publish(Event{Type: "message"})
 }
+
+// The "*" kind receives every event type and must retain bursts larger than the
+// plain Subscribe channel buffer (64) while the consumer has not read yet.
+func TestReliableAllKindRetainsEveryType(t *testing.T) {
+	b := New()
+	id, ch := b.SubscribeReliable("*")
+	defer b.Unsubscribe(id)
+	for i := 0; i < 200; i++ {
+		b.Publish(Event{Type: "message", Data: i})
+	}
+	for i := 0; i < 200; i++ {
+		select {
+		case e := <-ch:
+			if e.Type != "message" || e.Data.(int) != i {
+				t.Fatalf("out of order: %#v, want message %d", e, i)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("lost event %d", i)
+		}
+	}
+}

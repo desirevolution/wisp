@@ -11,6 +11,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
+	"log"
 	"time"
 	buspkg "wisp/internal/events"
 	"wisp/internal/model"
@@ -49,7 +50,7 @@ func (s *Service) finishMediaRetry(id string, a *mediaRetryAttempt) {
 }
 func (s *Service) failMediaRetry(id string, err error) {
 	_ = s.store.MediaFailed(id, err)
-	fmt.Printf("[media-retry] failed message=%s: %v\n", id, err)
+	log.Printf("[media-retry] failed message=%s: %v\n", id, err)
 	if row, e := s.store.MediaByMessage(id); e == nil {
 		s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": id, "chatId": row.ChatID, "status": "failed"}})
 	}
@@ -128,7 +129,7 @@ func (s *Service) requestMediaRetry(id string, dl whatsmeow.DownloadableMessage)
 		var original waE2E.Message
 		if proto.Unmarshal(m.Raw, &original) == nil {
 			if d := downloadable(&original); d != nil {
-				fmt.Printf("[media-retry] descriptor message=%s original_key_match=%t original_enc_hash_match=%t original_plain_hash_match=%t original_ids=%t\n", id, bytes.Equal(d.GetMediaKey(), clone.GetMediaKey()), bytes.Equal(d.GetFileEncSHA256(), clone.GetFileEncSHA256()), bytes.Equal(d.GetFileSHA256(), clone.GetFileSHA256()), m.OriginalChat != "" && m.OriginalSender != "")
+				log.Printf("[media-retry] descriptor message=%s original_key_match=%t original_enc_hash_match=%t original_plain_hash_match=%t original_ids=%t\n", id, bytes.Equal(d.GetMediaKey(), clone.GetMediaKey()), bytes.Equal(d.GetFileEncSHA256(), clone.GetFileEncSHA256()), bytes.Equal(d.GetFileSHA256(), clone.GetFileSHA256()), m.OriginalChat != "" && m.OriginalSender != "")
 			}
 		}
 	}
@@ -182,7 +183,7 @@ func (s *Service) completeMediaRetry(id string, a *mediaRetryAttempt, data *waMm
 		return
 	}
 	path := data.GetDirectPath()
-	fmt.Printf("[media-retry] response message=%s result=%s path_changed=%t usable_path=true\n", id, data.GetResult(), path != mediaDirectPath(a.dl))
+	log.Printf("[media-retry] response message=%s result=%s path_changed=%t usable_path=true\n", id, data.GetResult(), path != mediaDirectPath(a.dl))
 	if !setDirectPath(a.dl, path) {
 		s.failMediaRetry(id, fmt.Errorf("unsupported media type"))
 		return

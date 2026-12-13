@@ -2,9 +2,9 @@ package whatsapp
 
 import (
 	"context"
-	"fmt"
 	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"log"
 	"time"
 	buspkg "wisp/internal/events"
 	"wisp/internal/store"
@@ -33,7 +33,7 @@ func (s *Service) onDeletion(raw *waE2E.Message, chat types.JID, timestamp time.
 	d := store.Deletion{ChatID: chat.String(), MessageID: key.GetID(), Timestamp: timestamp.Unix()}
 	changed, err := s.store.SaveDeletion(d, actor.String(), key.GetFromMe())
 	if err != nil {
-		fmt.Printf("[deletion] save: %v\n", err)
+		log.Printf("[deletion] save: %v\n", err)
 	} else if changed {
 		s.bus.Publish(buspkg.Event{Type: "deletion", Data: d})
 	}

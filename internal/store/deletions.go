@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"log"
+
 	"wisp/internal/model"
 )
 
@@ -36,7 +38,10 @@ func (s *Store) SaveDeletion(d Deletion, sender string, fromMe bool) (bool, erro
 }
 func (s *Store) IsDeleted(chat, id string) bool {
 	var n int
-	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM message_deletions WHERE chat_id=? AND message_id=?`, chat, id).Scan(&n)
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM message_deletions WHERE chat_id=? AND message_id=?`, chat, id).Scan(&n); err != nil {
+		log.Printf("[store] IsDeleted query failed chat=%s message=%s: %v", chat, id, err)
+		return false
+	}
 	return n > 0
 }
 func (s *Store) Deletions(ctx context.Context, chat string) ([]Deletion, error) {

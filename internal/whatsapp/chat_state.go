@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"go.mau.fi/whatsmeow/types"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ func (s *Service) publishLiveMessage(m model.Message) {
 	p, changed, err := s.store.LiveChatMessage(m.ChatID)
 	if err != nil {
 		m.Silent = true
-		fmt.Printf("[chat-state] live update: %v\n", err)
+		log.Printf("[chat-state] live update: %v\n", err)
 	} else {
 		m.Silent = p.MutedAt(time.Now().Unix())
 		if changed {

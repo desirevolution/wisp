@@ -1,5 +1,7 @@
 import groups from '../../../internal/model/emojis.json' with { type: 'json' };
 export const EMOJI_GROUPS = groups;
+// Display names parallel to the groups in emojis.json.
+export const EMOJI_GROUP_NAMES = ['Smileys', 'Gestures'];
 export const ALL_EMOJIS = EMOJI_GROUPS.flat();
 
 export const EMOJI_ALIASES = new Map([

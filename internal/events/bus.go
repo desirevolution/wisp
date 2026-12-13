@@ -25,6 +25,11 @@ type mailbox struct {
 }
 
 func New() *Bus { return &Bus{subs: map[int]chan Event{}, reliable: map[int]*mailbox{}} }
+
+// maxMailboxQueue bounds the per-subscriber burst buffer. A stalled consumer
+// (e.g. a push provider outage with serial retries) must not grow memory
+// without limit; once the buffer is full, newer events are dropped.
+const maxMailboxQueue = 1024
 func (b *Bus) Publish(e Event) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
@@ -35,10 +40,14 @@ func (b *Bus) Publish(e Event) {
 		}
 	}
 	for _, m := range b.reliable {
-		if e.Type != m.kind {
+		if m.kind != "*" && e.Type != m.kind {
 			continue
 		}
 		m.mu.Lock()
+		if len(m.queue) >= maxMailboxQueue {
+			m.mu.Unlock()
+			continue
+		}
 		m.queue = append(m.queue, e)
 		m.mu.Unlock()
 		select {

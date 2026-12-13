@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -52,13 +54,14 @@ type Service struct {
 	bus                    *buspkg.Bus
 	lastEvent, lastMessage time.Time
 	historyMu              sync.Mutex
-	historyWait            map[string]chan struct{}
+	historyWait            map[string][]chan struct{}
 	initialChatLimit       int
 	initialMessagesPerChat int
 	groupMu                sync.RWMutex
 	groupNames             map[string]string
 	mediaMu                sync.Mutex
 	mediaFetchMu           sync.Mutex
+	mediaFetchJobs         map[string]*mediaFetchJob
 	mediaRecent            map[string]whatsmeow.DownloadableMessage
 	mediaRetryPending      map[string]*mediaRetryAttempt
 	mediaIO                mediaTransport
@@ -91,7 +94,7 @@ func New(st *store.Store, b *buspkg.Bus, o Options) *Service {
 	if o.InitialMessagesPerChat < 1 {
 		o.InitialMessagesPerChat = defaultInitialMessagesPerChat
 	}
-	return &Service{readWake: make(chan struct{}, 1), status: model.Status{State: "starting"}, store: st, bus: b, historyWait: make(map[string]chan struct{}), groupNames: make(map[string]string), mediaRecent: make(map[string]whatsmeow.DownloadableMessage), mediaRetryPending: make(map[string]*mediaRetryAttempt), mediaRoot: o.MediaDir, maxMediaBytes: int64(o.MaxMediaMB) * 1024 * 1024, initialChatLimit: o.InitialChatLimit, initialMessagesPerChat: o.InitialMessagesPerChat}
+	return &Service{readWake: make(chan struct{}, 1), status: model.Status{State: "starting"}, store: st, bus: b, historyWait: make(map[string][]chan struct{}), groupNames: make(map[string]string), mediaRecent: make(map[string]whatsmeow.DownloadableMessage), mediaRetryPending: make(map[string]*mediaRetryAttempt), mediaRoot: o.MediaDir, maxMediaBytes: int64(o.MaxMediaMB) * 1024 * 1024, initialChatLimit: o.InitialChatLimit, initialMessagesPerChat: o.InitialMessagesPerChat}
 }
 func (s *Service) Status() model.Status { s.mu.RLock(); defer s.mu.RUnlock(); return s.status }
 func (s *Service) set(p model.Status) {
@@ -116,7 +119,7 @@ func (s *Service) setSync(syncing bool, phase string) {
 }
 func (s *Service) Start(ctx context.Context, path string) error {
 	s.rootCtx = ctx
-	fmt.Printf("[wisp] bootstrap limits chats=%d messages_per_chat=%d\n", s.initialChatLimit, s.initialMessagesPerChat)
+	log.Printf("[wisp] bootstrap limits chats=%d messages_per_chat=%d\n", s.initialChatLimit, s.initialMessagesPerChat)
 	c, e := sqlstore.New(ctx, "sqlite3", "file:"+path+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)", waLog.Stdout("WA-DB", "INFO", true))
 	if e != nil {
 		return e
@@ -344,6 +347,28 @@ func (s *Service) groupName(ctx context.Context, j types.JID, fallback string) s
 	return info.Name
 }
 
+// cachedGroupName reads the cache only; it never blocks the event pump.
+func (s *Service) cachedGroupName(j types.JID) string {
+	s.groupMu.RLock()
+	defer s.groupMu.RUnlock()
+	return s.groupNames[j.String()]
+}
+
+// warmGroupName fetches a group name off the event pump, stores it and fills
+// an unnamed chat row so the next message and the UI see the real name.
+func (s *Service) warmGroupName(chat types.JID) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	name := s.groupName(ctx, chat, "")
+	if name == "" {
+		return
+	}
+	if err := s.store.SetChatNameIfEmpty(chat.String(), name); err != nil {
+		log.Printf("[group] chat name update failed: %v", err)
+	}
+	s.bus.Publish(buspkg.Event{Type: "metadata", Data: map[string]any{"reason": "group_name", "chat": chat.String()}})
+}
+
 func (s *Service) onMessage(e *events.Message) {
 	i := e.Info
 	if i.Chat.String() == "status@broadcast" {
@@ -388,7 +413,11 @@ func (s *Service) onMessage(e *events.Message) {
 	}
 	chatName := ""
 	if i.IsGroup {
-		chatName = s.groupName(ctx, chat, "")
+		chatName = s.cachedGroupName(chat)
+		if chatName == "" {
+			// GetGroupInfo takes up to 5 s; never stall the event pump for it.
+			go s.warmGroupName(chat)
+		}
 	} else {
 		chatName = s.contactName(ctx, chat, sn)
 	}
@@ -397,7 +426,7 @@ func (s *Service) onMessage(e *events.Message) {
 		raw = e.Message
 	}
 	if err := s.addContext(ctx, &m, raw, i.Chat.String(), i.Sender.ToNonAD().String()); err != nil {
-		fmt.Printf("[context] encode: %v\n", err)
+		log.Printf("[context] encode: %v\n", err)
 		return
 	}
 	m.OriginalInfo, _ = json.Marshal(e.Info)
@@ -406,7 +435,7 @@ func (s *Service) onMessage(e *events.Message) {
 	}
 	inserted, err := s.store.SaveLive(m, chatName, chatType)
 	if err != nil {
-		fmt.Println("[wisp] save message:", err)
+		log.Printf("[wisp] save message: %v", err)
 		return
 	}
 	if !inserted {
@@ -423,7 +452,7 @@ func (s *Service) onMessage(e *events.Message) {
 			s.rememberMedia(m.ID, dl)
 			mediaDownload = dl
 		} else {
-			fmt.Printf("[media] metadata unavailable message=%s\n", m.ID)
+			log.Printf("[media] metadata unavailable message=%s\n", m.ID)
 			err := fmt.Errorf("media metadata unavailable")
 			_ = s.store.MediaFailed(m.ID, err)
 		}
@@ -439,7 +468,7 @@ func (s *Service) onMessage(e *events.Message) {
 	// has inserted the corresponding message. The frontend then discards that
 	// unmatched media event and leaves the just-arrived message at "loading".
 	if err := s.store.DecorateEdit(&m); err != nil {
-		fmt.Printf("[edit] decorate: %v\n", err)
+		log.Printf("[edit] decorate: %v\n", err)
 	}
 	s.decorateEditHistory(ctx, m.ChatID, m.EditHistory)
 	m.Body = s.mentionBody(ctx, m.ChatID, m.Body, m.MentionJIDs, true)
@@ -465,13 +494,13 @@ func (s *Service) onHistory(e *events.HistorySync) {
 	onDemand := e.Data.GetSyncType() == waHistorySync.HistorySync_ON_DEMAND
 	if names := e.Data.GetPushnames(); len(names) > 0 {
 		s.client.DangerousInternals().HandleHistoricalPushNames(context.Background(), names)
-		fmt.Printf("[history-names] applied pushnames=%d\n", len(names))
+		log.Printf("[history-names] applied pushnames=%d\n", len(names))
 	}
 	if !onDemand {
 		s.setSync(true, "importing_history")
 	}
 	total, skipped, limited := s.importHistoryBatch(e.Data.GetConversations(), onDemand)
-	fmt.Printf("[wisp] history sync type=%s conversations=%d imported=%d skipped=%d limited_chats=%d\n", e.Data.GetSyncType().String(), len(e.Data.GetConversations()), total, skipped, limited)
+	log.Printf("[wisp] history sync type=%s conversations=%d imported=%d skipped=%d limited_chats=%d\n", e.Data.GetSyncType().String(), len(e.Data.GetConversations()), total, skipped, limited)
 	// One coarse event is enough for the browser to refresh the chat list. Do not
 	// emit thousands of message events while importing history.
 	s.bus.Publish(buspkg.Event{Type: "metadata", Data: map[string]any{"reason": "history_sync", "imported": total}})
@@ -479,10 +508,24 @@ func (s *Service) onHistory(e *events.HistorySync) {
 		s.scheduleInitialSyncFinalize()
 	}
 	if onDemand {
+		// Wake only the waiters whose chat is part of this batch; an unrelated
+		// on-demand batch must not make a pending FetchOlder report success.
+		batch := map[string]bool{}
+		for _, conv := range e.Data.GetConversations() {
+			batch[s.store.ResolveChat(conv.GetID())] = true
+			if pn := conv.GetPnJID(); pn != "" {
+				batch[s.store.ResolveChat(pn)] = true
+			}
+		}
 		s.historyMu.Lock()
-		for key, ch := range s.historyWait {
-			close(ch)
-			delete(s.historyWait, key)
+		for chat, waiters := range s.historyWait {
+			if !batch[s.store.ResolveChat(chat)] {
+				continue
+			}
+			for _, ch := range waiters {
+				close(ch)
+			}
+			delete(s.historyWait, chat)
 		}
 		s.historyMu.Unlock()
 	}
@@ -511,7 +554,7 @@ func (s *Service) importHistoryBatch(conversations []*waHistorySync.Conversation
 			}
 			exists, err := s.store.ChatExists(chat.String())
 			if err != nil {
-				fmt.Printf("[history] local chat lookup failed: %v\n", err)
+				log.Printf("[history] local chat lookup failed: %v\n", err)
 				skipped++
 				continue
 			}
@@ -531,7 +574,7 @@ func (s *Service) importHistoryBatch(conversations []*waHistorySync.Conversation
 			// A revoke can create a chat with a placeholder even when n is zero.
 			exists, err := s.store.ChatExists(chat.String())
 			if err != nil {
-				fmt.Printf("[history] imported chat lookup failed: %v\n", err)
+				log.Printf("[history] imported chat lookup failed: %v\n", err)
 			}
 			if n > 0 || exists {
 				s.bootstrapNewChats++
@@ -584,19 +627,12 @@ func (s *Service) finalizeInitialSync(generation uint64) {
 	s.setSync(true, "checking_history")
 	chats, err := s.store.Chats()
 	if err != nil {
-		fmt.Printf("[initial-sync] chat list failed: %v\n", err)
-		s.mu.Lock()
-		s.status.Syncing = false
-		s.status.SyncPhase = ""
-		s.status.InitialBootstrap = false
-		s.lastEvent = time.Now()
-		failedStatus := s.status
-		s.mu.Unlock()
-		s.bus.Publish(buspkg.Event{Type: "connection", Data: failedStatus})
+		log.Printf("[initial-sync] chat list failed: %v\n", err)
+		s.bus.Publish(buspkg.Event{Type: "connection", Data: s.endSyncStatus()})
 		return
 	}
 	if updated, err := s.backfillHistorySenderNames(); err != nil {
-		fmt.Printf("[initial-sync] sender-name backfill failed: %v\n", err)
+		log.Printf("[initial-sync] sender-name backfill failed: %v\n", err)
 	} else if updated > 0 {
 		s.bus.Publish(buspkg.Event{Type: "metadata", Data: map[string]any{"reason": "sender_names", "updated": updated}})
 	}
@@ -616,15 +652,8 @@ func (s *Service) finalizeInitialSync(generation uint64) {
 			healed++
 		}
 	}
-	fmt.Printf("[initial-sync] ready generation=%d checked_chats=%d healed_chats=%d\n", generation, checked, healed)
-	s.mu.Lock()
-	s.status.Syncing = false
-	s.status.SyncPhase = ""
-	s.status.InitialBootstrap = false
-	s.lastEvent = time.Now()
-	readyStatus := s.status
-	s.mu.Unlock()
-	s.bus.Publish(buspkg.Event{Type: "connection", Data: readyStatus})
+	log.Printf("[initial-sync] ready generation=%d checked_chats=%d healed_chats=%d\n", generation, checked, healed)
+	s.bus.Publish(buspkg.Event{Type: "connection", Data: s.endSyncStatus()})
 	s.bus.Publish(buspkg.Event{Type: "metadata", Data: map[string]any{"reason": "initial_sync_ready", "checked_chats": checked, "healed_chats": healed}})
 }
 
@@ -661,7 +690,7 @@ func (s *Service) healInitialGap(chat string) bool {
 	const maxPages = 12
 	gap, err := s.store.LargestHistoryGap(chat, gapThreshold)
 	if err != nil {
-		fmt.Printf("[initial-sync] gap detect failed chat=%s: %v\n", chat, err)
+		log.Printf("[initial-sync] gap detect failed chat=%s: %v\n", chat, err)
 		return false
 	}
 	if gap == nil {
@@ -673,7 +702,7 @@ func (s *Service) healInitialGap(chat string) bool {
 		err = s.FetchOlder(ctx, chat, anchorID, anchorTS, 50)
 		cancel()
 		if err != nil {
-			fmt.Printf("[initial-sync] gap fetch failed chat=%s page=%d: %v\n", chat, page, err)
+			log.Printf("[initial-sync] gap fetch failed chat=%s page=%d: %v\n", chat, page, err)
 			break
 		}
 		pageBefore := anchorTS
@@ -791,7 +820,6 @@ func (s *Service) importConversation(conv *waHistorySync.Conversation, onDemand 
 		return 0
 	}
 	canonical := chatJID.String()
-	rawJID, _ := types.ParseJID(rawID)
 	name := conv.GetDisplayName()
 	if name == "" {
 		name = conv.GetName()
@@ -814,14 +842,7 @@ func (s *Service) importConversation(conv *waHistorySync.Conversation, onDemand 
 		chatType = "group"
 	}
 	// Make conversation aliases available before normalizing any participant.
-	_ = s.store.AddAlias(rawID, canonical, jidKind(rawJID))
-	if conv.GetLidJID() != "" {
-		_ = s.store.AddAlias(conv.GetLidJID(), canonical, "lid")
-	}
-	if conv.GetPnJID() != "" {
-		_ = s.store.AddAlias(conv.GetPnJID(), canonical, "pn")
-	}
-	_ = s.store.AddAlias(canonical, canonical, jidKind(chatJID))
+	s.recordChatAliases(rawID, canonical, conv, chatJID)
 	msgs := append([]*waHistorySync.HistorySyncMsg(nil), conv.GetMessages()...)
 	sort.Slice(msgs, func(i, j int) bool {
 		return msgs[i].GetMessage().GetMessageTimestamp() > msgs[j].GetMessage().GetMessageTimestamp()
@@ -886,23 +907,16 @@ func (s *Service) importConversation(conv *waHistorySync.Conversation, onDemand 
 			if m.HasMedia != 0 {
 				raw, marshalErr := proto.Marshal(norm.Raw)
 				if marshalErr != nil {
-					fmt.Printf("[history-media] descriptor marshal failed message=%s chat=%s type=%s: %v\n", m.ID, canonical, norm.Kind, marshalErr)
+					log.Printf("[history-media] descriptor marshal failed message=%s chat=%s type=%s: %v\n", m.ID, canonical, norm.Kind, marshalErr)
 				} else if err := s.store.SaveMediaPayload(m.ID, raw); err != nil {
-					fmt.Printf("[history-media] descriptor store failed message=%s chat=%s type=%s bytes=%d: %v\n", m.ID, canonical, norm.Kind, len(raw), err)
+					log.Printf("[history-media] descriptor store failed message=%s chat=%s type=%s bytes=%d: %v\n", m.ID, canonical, norm.Kind, len(raw), err)
 				}
 			}
 		} else {
-			fmt.Printf("[wisp] history save failed message=%s chat=%s: %v\n", m.ID, canonical, err)
+			log.Printf("[wisp] history save failed message=%s chat=%s: %v\n", m.ID, canonical, err)
 		}
 	}
-	_ = s.store.AddAlias(rawID, canonical, jidKind(rawJID))
-	if conv.GetLidJID() != "" {
-		_ = s.store.AddAlias(conv.GetLidJID(), canonical, "lid")
-	}
-	if conv.GetPnJID() != "" {
-		_ = s.store.AddAlias(conv.GetPnJID(), canonical, "pn")
-	}
-	_ = s.store.AddAlias(canonical, canonical, jidKind(chatJID))
+	s.recordChatAliases(rawID, canonical, conv, chatJID)
 	// Paging anchors come from the concrete API beforeId/beforeTs boundary.
 	// Bootstrap and ON_DEMAND imports never move an independent cursor.
 	if onDemand {
@@ -934,6 +948,32 @@ func jidKind(j types.JID) string {
 		return "group"
 	}
 	return "pn"
+}
+
+// endSyncStatus clears the sync flags and returns a snapshot to publish.
+func (s *Service) endSyncStatus() model.Status {
+	s.mu.Lock()
+	s.status.Syncing = false
+	s.status.SyncPhase = ""
+	s.status.InitialBootstrap = false
+	s.lastEvent = time.Now()
+	status := s.status
+	s.mu.Unlock()
+	return status
+}
+
+// recordChatAliases stores the raw history-sync chat id, LID/PN variants and
+// the canonical id itself so later lookups resolve to the same chat row.
+func (s *Service) recordChatAliases(rawID, canonical string, conv *waHistorySync.Conversation, chatJID types.JID) {
+	rawJID, _ := types.ParseJID(rawID)
+	_ = s.store.AddAlias(rawID, canonical, jidKind(rawJID))
+	if conv.GetLidJID() != "" {
+		_ = s.store.AddAlias(conv.GetLidJID(), canonical, "lid")
+	}
+	if conv.GetPnJID() != "" {
+		_ = s.store.AddAlias(conv.GetPnJID(), canonical, "pn")
+	}
+	_ = s.store.AddAlias(canonical, canonical, jidKind(chatJID))
 }
 
 // FetchOlder asks the primary device for the next history page and waits briefly
@@ -968,22 +1008,33 @@ func (s *Service) FetchOlder(ctx context.Context, chat, beforeID string, beforeT
 	req := s.client.BuildHistorySyncRequest(info, count)
 	wait := make(chan struct{})
 	s.historyMu.Lock()
-	s.historyWait[chat] = wait
+	s.historyWait[chat] = append(s.historyWait[chat], wait)
 	s.historyMu.Unlock()
 	if _, e = s.client.SendPeerMessage(ctx, req); e != nil {
-		s.historyMu.Lock()
-		delete(s.historyWait, chat)
-		s.historyMu.Unlock()
+		s.removeHistoryWaiter(chat, wait)
 		return e
 	}
 	select {
 	case <-wait:
 		return nil
 	case <-ctx.Done():
-		s.historyMu.Lock()
-		delete(s.historyWait, chat)
-		s.historyMu.Unlock()
+		s.removeHistoryWaiter(chat, wait)
 		return ctx.Err()
+	}
+}
+
+func (s *Service) removeHistoryWaiter(chat string, wait chan struct{}) {
+	s.historyMu.Lock()
+	defer s.historyMu.Unlock()
+	list := s.historyWait[chat]
+	for i, w := range list {
+		if w == wait {
+			s.historyWait[chat] = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(s.historyWait[chat]) == 0 {
+		delete(s.historyWait, chat)
 	}
 }
 
@@ -1193,8 +1244,11 @@ func (s *Service) rememberMedia(id string, dl whatsmeow.DownloadableMessage) {
 	s.mediaMu.Unlock()
 	time.AfterFunc(15*time.Minute, func() { s.mediaMu.Lock(); delete(s.mediaRecent, id); s.mediaMu.Unlock() })
 }
+// safeExtPattern keeps the peer-supplied filename extension to a plain suffix.
+var safeExtPattern = regexp.MustCompile(`^\.[a-z0-9]{1,9}$`)
+
 func safeExt(mimeType, filename string) string {
-	if ext := strings.ToLower(filepath.Ext(filename)); ext != "" && len(ext) <= 10 {
+	if ext := strings.ToLower(filepath.Ext(filename)); safeExtPattern.MatchString(ext) {
 		return ext
 	}
 	switch strings.ToLower(mimeType) {
@@ -1308,7 +1362,7 @@ func (s *Service) downloadMediaAttempt(messageID, chatID string, dl whatsmeow.Do
 	defer cancel()
 	data, err := s.mediaTransport().Download(ctx, dl)
 	if err != nil {
-		fmt.Printf("[media] download failed message=%s: %v\n", messageID, err)
+		log.Printf("[media] download failed message=%s: %v\n", messageID, err)
 		if errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith403) ||
 			errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith404) ||
 			errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith410) ||
@@ -1320,7 +1374,7 @@ func (s *Service) downloadMediaAttempt(messageID, chatID string, dl whatsmeow.Do
 			}
 		}
 		if !allowRetry {
-			fmt.Printf("[media-retry] final_failure message=%s stage=refreshed_download automatic_retry=false key_bytes=%d enc_hash_bytes=%d plain_hash_bytes=%d\n", messageID, len(dl.GetMediaKey()), len(dl.GetFileEncSHA256()), len(dl.GetFileSHA256()))
+			log.Printf("[media-retry] final_failure message=%s stage=refreshed_download automatic_retry=false key_bytes=%d enc_hash_bytes=%d plain_hash_bytes=%d\n", messageID, len(dl.GetMediaKey()), len(dl.GetFileEncSHA256()), len(dl.GetFileSHA256()))
 		}
 		_ = s.store.MediaFailed(messageID, err)
 		s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": messageID, "chatId": chatID, "status": "failed"}})
@@ -1329,7 +1383,7 @@ func (s *Service) downloadMediaAttempt(messageID, chatID string, dl whatsmeow.Do
 	if int64(len(data)) > s.maxMediaBytes {
 		err = fmt.Errorf("media exceeds MAX_MEDIA_MB")
 		_ = s.store.MediaFailed(messageID, err)
-		fmt.Printf("[media] failed message=%s: %v\n", messageID, err)
+		log.Printf("[media] failed message=%s: %v\n", messageID, err)
 		s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": messageID, "chatId": chatID, "status": "failed"}})
 		return
 	}
@@ -1337,15 +1391,17 @@ func (s *Service) downloadMediaAttempt(messageID, chatID string, dl whatsmeow.Do
 	dir := filepath.Join(s.mediaRoot, fmt.Sprintf("%04d", now.Year()), fmt.Sprintf("%02d", int(now.Month())))
 	if err = os.MkdirAll(dir, 0755); err != nil {
 		_ = s.store.MediaFailed(messageID, err)
-		fmt.Printf("[media] failed message=%s: %v\n", messageID, err)
+		log.Printf("[media] failed message=%s: %v\n", messageID, err)
 		s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": messageID, "chatId": chatID, "status": "failed"}})
 		return
 	}
 	ext := safeExt(mimeType, filename)
-	path := filepath.Join(dir, messageID+ext)
+	// Message IDs and filename extensions are peer-controlled. Hex-encode the ID
+	// so a crafted ID (.. or /) can never escape the media directory.
+	path := filepath.Join(dir, hex.EncodeToString([]byte(messageID))+ext)
 	if err = os.WriteFile(path, data, 0644); err != nil {
 		_ = s.store.MediaFailed(messageID, err)
-		fmt.Printf("[media] failed message=%s: %v\n", messageID, err)
+		log.Printf("[media] failed message=%s: %v\n", messageID, err)
 		s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": messageID, "chatId": chatID, "status": "failed"}})
 		return
 	}
@@ -1354,7 +1410,7 @@ func (s *Service) downloadMediaAttempt(messageID, chatID string, dl whatsmeow.Do
 	}
 	row, err := s.store.MediaReady(messageID, mimeType, filename, path, int64(len(data)))
 	if err != nil {
-		fmt.Printf("[media] database update failed message=%s: %v\n", messageID, err)
+		log.Printf("[media] database update failed message=%s: %v\n", messageID, err)
 		_ = s.store.MediaFailed(messageID, err)
 		s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": messageID, "chatId": chatID, "status": "failed"}})
 		return
@@ -1385,18 +1441,49 @@ func (s *Service) mediaDownloadable(messageID string) (whatsmeow.DownloadableMes
 
 // EnsureMedia performs a lazy fetch for historical media. The GET handler calls
 // this synchronously so the same HTTP request can return the newly cached file.
-// A lock prevents chat view and gallery from downloading the same object twice.
+// Concurrent requests for the same object share one download instead of every
+// fetch waiting behind a single mutex.
 func (s *Service) EnsureMedia(messageID string) error {
 	if s.mediaRetryActive(messageID) {
 		return fmt.Errorf("waiting for WhatsApp media retry")
 	}
+	job, leader := s.beginMediaFetch(messageID)
+	if leader {
+		job.err = s.fetchMedia(messageID)
+		close(job.done)
+		s.finishMediaFetch(messageID)
+	}
+	<-job.done
+	return job.err
+}
+
+// mediaFetchJob lets concurrent EnsureMedia callers share one download.
+type mediaFetchJob struct {
+	done chan struct{}
+	err  error
+}
+
+func (s *Service) beginMediaFetch(messageID string) (*mediaFetchJob, bool) {
 	s.mediaFetchMu.Lock()
 	defer s.mediaFetchMu.Unlock()
-
-	if s.mediaRetryActive(messageID) {
-		return fmt.Errorf("waiting for WhatsApp media retry")
+	if s.mediaFetchJobs == nil {
+		s.mediaFetchJobs = make(map[string]*mediaFetchJob)
 	}
+	if job, ok := s.mediaFetchJobs[messageID]; ok {
+		return job, false
+	}
+	job := &mediaFetchJob{done: make(chan struct{})}
+	s.mediaFetchJobs[messageID] = job
+	return job, true
+}
 
+func (s *Service) finishMediaFetch(messageID string) {
+	s.mediaFetchMu.Lock()
+	defer s.mediaFetchMu.Unlock()
+	delete(s.mediaFetchJobs, messageID)
+}
+
+func (s *Service) fetchMedia(messageID string) error {
 	row, err := s.store.MediaByMessage(messageID)
 	if err != nil {
 		return err

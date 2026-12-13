@@ -21,9 +21,17 @@ type Store struct {
 	DB         *sql.DB
 	overrideMu sync.RWMutex
 	overrides  map[string]string
+	healthMu   sync.Mutex
+	healthAt   time.Time
+	healthErr  error
 }
 
 func Open(path string) (*Store, error) {
+	// The DSN is built by concatenation; '?' or '#' in the path would silently
+	// become query/fragment separators and corrupt the connection string.
+	if strings.ContainsAny(path, "?#") {
+		return nil, fmt.Errorf("data path contains unsupported characters (? or #): %q", path)
+	}
 	db, e := sql.Open("sqlite3", "file:"+path+"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(10000)")
 	if e != nil {
 		return nil, e
@@ -109,7 +117,7 @@ func (s *Store) save(m model.Message, chatName, chatType string, live bool) (boo
 		return false, e
 	}
 	defer tx.Rollback()
-	_, e = tx.Exec(`INSERT INTO chats(id,name,type,last_message_at,created_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=CASE WHEN excluded.name<>'' THEN excluded.name ELSE chats.name END,type=excluded.type,last_message_at=MAX(COALESCE(chats.last_message_at,0),excluded.last_message_at),updated_at=excluded.updated_at`, m.ChatID, chatName, chatType, m.Timestamp, now, now)
+	_, e = tx.Exec(`INSERT INTO chats(id,name,type,last_message_at,created_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=CASE WHEN excluded.name<>'' THEN excluded.name ELSE chats.name END,type=CASE WHEN excluded.type<>'' THEN excluded.type ELSE chats.type END,last_message_at=MAX(COALESCE(chats.last_message_at,0),excluded.last_message_at),updated_at=excluded.updated_at`, m.ChatID, chatName, chatType, m.Timestamp, now, now)
 	if e != nil {
 		return false, e
 	}
@@ -193,6 +201,16 @@ func (s *Store) ResolveChat(id string) string {
 		return canonical
 	}
 	return id
+}
+
+// SetChatNameIfEmpty fills a chat row that has no display name yet, e.g. after
+// the first message of a brand-new group arrived before its metadata.
+func (s *Store) SetChatNameIfEmpty(chat, name string) error {
+	if name == "" {
+		return nil
+	}
+	_, e := s.DB.Exec(`UPDATE chats SET name=? WHERE id=? AND COALESCE(name,'')=''`, name, chat)
+	return e
 }
 func (s *Store) ChatExists(id string) (bool, error) {
 	var exists bool
@@ -334,14 +352,25 @@ func (s *Store) Messages(chat string, limit int, before *int64, beforeID string)
 	return rows, err
 }
 
+// Health runs PRAGMA quick_check, which costs O(database size). /health is
+// polled by monitoring, so the result is cached for a short window; a slow
+// probe must not block message saves on the single connection.
 func (s *Store) Health() error {
+	s.healthMu.Lock()
+	defer s.healthMu.Unlock()
+	if time.Since(s.healthAt) < 30*time.Second {
+		return s.healthErr
+	}
 	var result string
 	if err := s.DB.QueryRow(`PRAGMA quick_check`).Scan(&result); err != nil {
+		s.healthAt, s.healthErr = time.Now(), err
 		return err
 	}
 	if result != "ok" {
-		return fmt.Errorf("sqlite quick_check: %s", result)
+		s.healthAt, s.healthErr = time.Now(), fmt.Errorf("sqlite quick_check: %s", result)
+		return s.healthErr
 	}
+	s.healthAt, s.healthErr = time.Now(), nil
 	return nil
 }
 func (s *Store) Stats() map[string]any {
@@ -402,11 +431,22 @@ type MediaRow struct {
 
 func (s *Store) MediaReady(messageID, mimeType, filename, path string, size int64) (*MediaRow, error) {
 	now := time.Now().Unix()
-	_, err := s.DB.Exec(`UPDATE media SET mime_type=?,filename=?,path=?,size=?,status='ready',error=NULL,updated_at=? WHERE message_id=?`, mimeType, filename, path, size, now, messageID)
+	tx, err := s.DB.Begin()
 	if err != nil {
 		return nil, err
 	}
-	_, _ = s.DB.Exec(`UPDATE messages SET media_mime=?,media_filename=? WHERE id=?`, mimeType, filename, messageID)
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE media SET mime_type=?,filename=?,path=?,size=?,status='ready',error=NULL,updated_at=? WHERE message_id=?`, mimeType, filename, path, size, now, messageID); err != nil {
+		return nil, err
+	}
+	// Both rows must move together: a stale media_mime/media_filename leaves the
+	// message row pointing at outdated metadata.
+	if _, err := tx.Exec(`UPDATE messages SET media_mime=?,media_filename=? WHERE id=?`, mimeType, filename, messageID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	return s.MediaByMessage(messageID)
 }
 func (s *Store) MediaPending(messageID string) error {
@@ -441,7 +481,16 @@ func (s *Store) SearchContext(ctx context.Context, q string, limit int, chat str
 	if limit > 100 {
 		limit = 100
 	}
-	like := "%" + strings.TrimSpace(q) + "%"
+	// Escape LIKE wildcards in the user query so "100%" no longer matches
+	// "100anything"; the SQL below must carry the matching ESCAPE clause.
+	var term strings.Builder
+	for _, r := range strings.TrimSpace(q) {
+		if r == '\\' || r == '%' || r == '_' {
+			term.WriteByte('\\')
+		}
+		term.WriteRune(r)
+	}
+	like := "%" + term.String() + "%"
 	chats := []map[string]any{}
 	query := `SELECT m.id,m.chat_id,c.name,m.body,m.timestamp FROM messages m JOIN chats c ON c.id=m.chat_id WHERE `
 	args := []any{}
@@ -456,7 +505,7 @@ func (s *Store) SearchContext(ctx context.Context, q string, limit int, chat str
 			return nil, err
 		}
 	}
-	query += `COALESCE(m.body,'') LIKE ? COLLATE NOCASE ORDER BY m.timestamp DESC,m.id DESC LIMIT ?`
+	query += `COALESCE(m.body,'') LIKE ? ESCAPE '\' COLLATE NOCASE ORDER BY m.timestamp DESC,m.id DESC LIMIT ?`
 	mr, err := s.DB.QueryContext(ctx, query, append(args, like, limit)...)
 	if err != nil {
 		return nil, err
@@ -476,7 +525,7 @@ func (s *Store) SearchContext(ctx context.Context, q string, limit int, chat str
 }
 
 func (s *Store) searchChats(ctx context.Context, like string, limit int) ([]map[string]any, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,name,type,last_message_at FROM chats c WHERE `+openChatSQL+` AND COALESCE(name,'') LIKE ? COLLATE NOCASE ORDER BY COALESCE(last_message_at,0) DESC LIMIT ?`, like, limit)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,name,type,last_message_at FROM chats c WHERE `+openChatSQL+` AND COALESCE(name,'') LIKE ? ESCAPE '\' COLLATE NOCASE ORDER BY COALESCE(last_message_at,0) DESC LIMIT ?`, like, limit)
 	if err != nil {
 		return nil, err
 	}

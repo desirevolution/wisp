@@ -2,10 +2,10 @@ package whatsapp
 
 import (
 	"context"
-	"fmt"
 
 	waE2E "go.mau.fi/whatsmeow/proto/waE2E"
 	"google.golang.org/protobuf/proto"
+	"log"
 )
 
 func mediaDimensions(raw *waE2E.Message) (uint32, uint32) {
@@ -41,7 +41,7 @@ func (s *Service) ResolveMediaDimensions(ctx context.Context, rows []map[string]
 	}
 	payloads, err := s.store.MediaLayoutPayloads(ctx, ids)
 	if err != nil {
-		fmt.Printf("[media] layout metadata: %v\n", err)
+		log.Printf("[media] layout metadata: %v\n", err)
 		return
 	}
 	for _, row := range rows {

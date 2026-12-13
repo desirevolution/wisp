@@ -158,12 +158,12 @@ func (s *Service) notify(m model.Message) {
 	}
 	b, err := marshalPayload(payload{Title: title, Body: body, ChatID: m.ChatID, MessageID: m.ID})
 	if err != nil {
-		fmt.Printf("[push] message=%s payload: %v\n", m.ID, err)
+		log.Printf("[push] message=%s payload: %v\n", m.ID, err)
 		return
 	}
 	subs, err := s.st.PushSubscriptions()
 	if err != nil {
-		fmt.Printf("[push] load subscriptions: %v\n", err)
+		log.Printf("[push] load subscriptions: %v\n", err)
 		return
 	}
 	// Fan out concurrently, with a bounded number of provider requests. Finish
@@ -183,7 +183,7 @@ func (s *Service) notify(m model.Message) {
 			defer func() { <-slots }()
 			var sub webpush.Subscription
 			if json.Unmarshal([]byte(raw), &sub) != nil {
-				fmt.Printf("[push] invalid stored subscription provider=%s\n", shortEndpoint(endpoint))
+				log.Printf("[push] invalid stored subscription provider=%s\n", shortEndpoint(endpoint))
 				return
 			}
 			s.deliver(b, &sub, m.ID, m.ChatID)
@@ -252,7 +252,7 @@ func (s *Service) deliver(b []byte, sub *webpush.Subscription, messageID string,
 		if status == http.StatusNotFound || status == http.StatusGone {
 			s.logf("[push] event=expired message=%q device=%s provider=%s status=%d", messageID, device, provider, status)
 			if err := s.st.DeletePushSubscription(sub.Endpoint); err != nil {
-				fmt.Printf("[push] remove expired subscription: %v\n", err)
+				log.Printf("[push] remove expired subscription: %v\n", err)
 			}
 			return
 		}

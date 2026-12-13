@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	_ "image/png"
+	"log"
 	"os"
 	"strings"
 	"time"
@@ -186,12 +187,12 @@ func (s *Service) SendImage(ctx context.Context, chat, caption, replyTo string, 
 		name = s.groupName(ctx, jid, name)
 	}
 	if err = s.addContext(ctx, &m, outgoing, jid.String(), self); err != nil {
-		fmt.Printf("[send-image] acknowledged message=%s context_error=%v\n", id, err)
+		log.Printf("[send-image] acknowledged message=%s context_error=%v\n", id, err)
 		return id, nil
 	}
 	inserted, err := s.store.Save(m, name, kind)
 	if err != nil {
-		fmt.Printf("[send-image] acknowledged message=%s persistence_error=%v\n", id, err)
+		log.Printf("[send-image] acknowledged message=%s persistence_error=%v\n", id, err)
 		return id, nil
 	}
 	_ = s.store.SaveMediaPayload(id, m.Raw)
@@ -200,7 +201,7 @@ func (s *Service) SendImage(ctx context.Context, chat, caption, replyTo string, 
 	if err == nil {
 		keep = true
 	} else {
-		fmt.Printf("[send-image] cache failed message=%s: %v\n", id, err)
+		log.Printf("[send-image] cache failed message=%s: %v\n", id, err)
 	}
 	if inserted {
 		s.publishLiveMessage(m)

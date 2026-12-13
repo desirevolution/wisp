@@ -2,7 +2,7 @@ package whatsapp
 
 import (
 	"context"
-	"fmt"
+	"log"
 	"regexp"
 	"strings"
 	"unicode"
@@ -192,7 +192,7 @@ func (s *Service) ResolveMentionRows(ctx context.Context, rows []map[string]any,
 			s.normalizeReactionActors(ctx, chat, id)
 		}
 		if err := s.store.EnrichMessageRows(ctx, rows); err != nil {
-			fmt.Printf("[context] load: %v\n", err)
+			log.Printf("[context] load: %v\n", err)
 		}
 	}
 	for _, row := range rows {
@@ -230,7 +230,7 @@ func (s *Service) ResolveMentionRows(ctx context.Context, rows []map[string]any,
 	}
 	metadata, err := s.store.MessageMentions(ctx, ids)
 	if err != nil {
-		fmt.Printf("[mentions] read metadata: %v\n", err)
+		log.Printf("[mentions] read metadata: %v\n", err)
 		return
 	}
 	cache := make(map[string]string)

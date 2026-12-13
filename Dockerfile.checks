@@ -1,5 +1,9 @@
 FROM node:24-bookworm-slim AS node
 FROM golang:1.26-bookworm AS go
+# Keep this tag identical to the playwright version in package.json: a newer
+# headless shell (159) flakily reports prefers-reduced-motion: reduce mid-test
+# and breaks the chat-entrance fade assertions. Bump both together and re-run
+# the browser suite before merging.
 FROM mcr.microsoft.com/playwright:v1.65.0-noble
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules

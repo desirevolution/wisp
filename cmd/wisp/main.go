@@ -82,12 +82,18 @@ func main() {
 	defer mq.Close()
 	push, err := pushsvc.New(st, bus)
 	if err != nil {
+		// log.Fatal skips deferred closes; release what is already open.
+		mq.Close()
+		st.Close()
 		log.Fatal(err)
 	}
 	push.Start()
 	defer push.Close()
 	wa := whatsapp.New(st, bus, whatsapp.Options{MediaDir: cfg.MediaDir, MaxMediaMB: cfg.MaxMediaMB, InitialChatLimit: cfg.InitialChatLimit, InitialMessagesPerChat: cfg.InitialMessagesPerChat})
 	if err = wa.Start(ctx, cfg.WhatsAppDBPath); err != nil {
+		push.Close()
+		mq.Close()
+		st.Close()
 		log.Fatal(err)
 	}
 	defer wa.Close()
@@ -97,6 +103,11 @@ func main() {
 	go func() {
 		log.Printf("Wisp Go %s listening on %s", appconfig.Version, srv.Addr)
 		if e := srv.ListenAndServe(); e != nil && e != http.ErrServerClosed {
+			// Release both SQLite databases before exiting (defers never run).
+			wa.Close()
+			push.Close()
+			mq.Close()
+			st.Close()
 			log.Fatal(e)
 		}
 	}()

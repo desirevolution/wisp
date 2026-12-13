@@ -36,7 +36,7 @@ func TestMuteSuppressesMQTTButPreservesUnmutedMessages(t *testing.T) {
 		ch := make(chan events.Event, 1)
 		ch <- events.Event{Type: "message", Data: m}
 		close(ch)
-		s.run(ch)
+		s.runEvents(ch, nil)
 	}
 	st.ChangeChatState("c", "mute", -1)
 	run(model.Message{ChatID: "c", Body: "muted"})

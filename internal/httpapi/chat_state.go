@@ -43,7 +43,6 @@ func (s *Server) changeChatState(w http.ResponseWriter, r *http.Request, id stri
 		jsonOut(w, 400, map[string]string{"error": "Invalid chat action"})
 		return
 	}
-	id = s.st.ResolveChat(id)
 	var until int64
 	switch in.Action {
 	case "open":

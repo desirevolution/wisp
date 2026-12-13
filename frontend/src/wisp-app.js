@@ -8,7 +8,7 @@ import { sessionDrafts } from './core/drafts.js';
 import { chatMuted, muteLabel } from './core/chat-state.js';
 import { createViewHistory } from './services/view-history.js';
 import { attachKeyboardViewport } from './services/keyboard-viewport.js';
-import { applyEditState, editStateFor } from './core/edits.js';
+import { applyEditState, editStateFor, rememberEdit } from './core/edits.js';
 import { rememberDeletion } from './core/deletions.js';
 import './components/wisp-chat-list.js';
 import './components/wisp-message-list.js';
@@ -48,7 +48,9 @@ export class WispApp extends LitElement {
   }
   async firstUpdated() {
     const root = this.querySelector('#app');
-    this._keyboardViewport = attachKeyboardViewport(root);
+    // connectedCallback already attached the viewport; attaching again would
+    // orphan its disposer.
+    if (!this._keyboardViewport) this._keyboardViewport = attachKeyboardViewport(root);
     try {
       await startWisp(root);
     } catch (error) {
@@ -318,6 +320,13 @@ async function openQuote(quote){
   }catch(error){showToast(error.status===404?'Original message is not available.':'Could not open the original message.','info')}
 }
 function selectReply(message){if(state.sendEnabled&&!state.mirrorOnly&&message.chat_id===state.selectedChatId)$('#composer')?.setReply(message)}
+// Chat-state bursts (sync phase) arrive per chat; one list fetch per burst
+// window is enough.
+let chatListRefreshTimer=null;
+function scheduleChatListRefresh(){
+  if(chatListRefreshTimer)return;
+  chatListRefreshTimer=setTimeout(()=>{chatListRefreshTimer=null;void loadChats().catch(()=>showToast('Could not refresh chat list.'))},500);
+}
 async function updateReactionView(data){
   const known=state.reactionStates.get(data.message_id);
   if(known&&known.version>data.version)return;
@@ -325,7 +334,8 @@ async function updateReactionView(data){
   while(state.reactionStates.size>500)state.reactionStates.delete(state.reactionStates.keys().next().value);
   const cached=state.messageCache.get(data.chat_id);
   if(cached)state.messageCache.set(data.chat_id,{...cached,messages:applyReactionState(cached.messages,data)});
-  if(state.selectedChatId!==data.chat_id)return;
+  // Skip the (O(n)) conversation update when the message is not loaded here.
+  if(state.selectedChatId!==data.chat_id||!state.messages.some(m=>m.id===data.message_id))return;
   const anchor=conversation.captureScrollAnchor(),bottom=conversation.isNearBottom();
   state.messages=applyReactionState(state.messages,data);
   if(state.view==='chat'){await conversation.renderMessages();if(state.selectedChatId!==data.chat_id)return;if(bottom)conversation.scrollBottom();else conversation.restoreScrollAnchor(anchor)}
@@ -341,13 +351,16 @@ async function setReaction({message,emoji}){
   finally{state.pendingReactions.delete(message.id);if(state.selectedChatId===message.chat_id&&state.view==='chat')await conversation.renderMessages()}
 }
 async function updateEditView(data){
-  const anchor=conversation.captureScrollAnchor(),atBottom=conversation.isNearBottom();
-  state.messages=applyEditState(state.messages,data);
+  rememberEdit(data);
   for(const [chat,cached] of state.messageCache)cached.messages=applyEditState(cached.messages,data);
   // Only the preview may change; never sort, increment unread, or follow a chat.
   const c=state.chats.find(c=>c.id===data.chat_id);
   if(c?.last_message_id===data.message_id){const latest=editStateFor(data.chat_id,data.message_id);if(latest)c.last_body=latest.body}
   renderChatList();
+  // Skip the (O(n)) conversation update when the edited message is not loaded.
+  if(state.selectedChatId!==data.chat_id||!state.messages.some(m=>m.id===data.message_id))return;
+  const anchor=conversation.captureScrollAnchor(),atBottom=conversation.isNearBottom();
+  state.messages=applyEditState(state.messages,data);
   if(state.view==='chat'){await conversation.renderMessages();if(atBottom)conversation.scrollBottom();else conversation.restoreScrollAnchor(anchor)}
 }
 function markDeleted(messages,data){rememberDeletion(data);return messages.map(m=>({...m,...(m.id===data.message_id&&m.chat_id===data.chat_id?{deleted:true}:{}),...(m.reply?.message_id===data.message_id&&(m.reply.chat_id||m.chat_id)===data.chat_id?{reply:{...m.reply,deleted:true}}:{})}))}
@@ -473,7 +486,8 @@ async function retryMedia(messageId){
     // then once more after the backend's retry timeout so pending cannot look
     // permanent even if no SSE event arrives.
     await refreshSelectedMessages();
-    setTimeout(()=>{if(state.selectedChatId)refreshSelectedMessages().catch(()=>{})},21000);
+    const retryChatId=state.selectedChatId,retryToken=chatLoadToken;
+    setTimeout(()=>{if(state.selectedChatId===retryChatId&&chatLoadToken===retryToken)refreshSelectedMessages().catch(()=>{})},21000);
   }catch(err){
     showToast(err?.name==='AbortError'?'Media retry timed out':(err?.message||'Media retry failed'));
     await refreshSelectedMessages().catch(()=>{});
@@ -610,7 +624,7 @@ async function reconcileUnread(){
 bus.on('live:error',()=>{if(!liveInterrupted){liveInterrupted=true;renderShell({refreshMessages:false})}});
 bus.on('live:open',()=>{if(liveInterrupted){liveInterrupted=false;renderShell({refreshMessages:false})}void loadConfig().then(syncSettings).catch(()=>{});void reconcileUnread().then(()=>{syncSettings();renderUpdateNotice()}).catch(()=>{});loadChats({render:false}).then(()=>{renderChatList();renderConversationHeader()}).catch(()=>{});syncReactions().catch(()=>{})});
 bus.on('live:unread',next=>{applyChatState(next);markVisibleChatRead()});
-bus.on('live:chat-state',next=>{applyChatState(next);void loadChats().catch(()=>showToast('Could not refresh chat list.'))});
+bus.on('live:chat-state',next=>{applyChatState(next);scheduleChatListRefresh()});
 bus.on('live:edit',data=>updateEditView(data).catch(console.error));
 bus.on('live:deletion',data=>updateDeletionView(data).catch(console.error));
 bus.on('live:reaction',data=>updateReactionView(data).catch(console.error));
@@ -618,13 +632,13 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 bus.on('live:update',update=>{state.update=update;syncSettings();renderUpdateNotice()});
 bus.on('live:connection',next=>{state.connection=next;renderShell()});
 bus.on('live:config',x=>{if(x.readMode)state.readMode=x.readMode;state.followNewMessages=Boolean(x.followNewMessages);syncSettings()});
-bus.on('live:message',async m=>{const localEcho=sessionOutbox.list(m.chat_id).some(e=>(e.serverId||e.id)===m.id);sessionOutbox.observe(m);m=mergeKnownReactions([m],state.reactionStates)[0];const atBottom=conversation.isNearBottom(),c=state.chats.find(x=>x.id===m.chat_id);if(c){c.last_message_id=m.id;c.last_message_at=m.timestamp;c.last_body=m.body;c.last_type=m.type;c.last_from_me=m.from_me;c.last_sender_name=m.sender_name;state.chats.sort((a,b)=>(b.last_message_at||0)-(a.last_message_at||0));renderChatList();renderConversationHeader()}else{loadChats({render:false}).then(()=>{renderChatList();renderConversationHeader()}).catch(()=>{})}if(state.selectedChatId===m.chat_id&&app.classList.contains('open')){if(!state.messages.some(x=>x.id===m.id)){state.messages.push(m);state.messageCache.set(m.chat_id,{messages:[...state.messages],hasOlder:state.hasOlder,at:Date.now()});if(state.view==='chat'){await conversation.renderMessages();if(atBottom||imageScrollIntent?.messageId===m.id){const ownImage=imageScrollIntent?.messageId===m.id;conversation.scrollBottom(ownImage?{initial:true,force:true}:{});if(ownImage)imageScrollIntent=null}else if(!localEcho){state.newWhileReading++;conversation.updateNewButton()}}if(earlyMediaEvents.delete(m.id)){refreshSelectedMessages().catch(()=>{})}}markVisibleChatRead();return}if(m.from_me||state.chatStates.get(m.chat_id)?.closed)return;if(!Number.isSafeInteger(state.chatStates.get(m.chat_id)?.unread_sequence)){state.unread.set(m.chat_id,(state.unread.get(m.chat_id)||0)+1);renderChatList()}if(state.mirrorOnly&&state.followNewMessages&&!state.chatPickerOpen&&!m.silent&&!chatMuted(state.chatStates.get(m.chat_id))&&!state.chatStates.get(m.chat_id)?.closed){selectChat(m.chat_id)}});
+bus.on('live:message',async m=>{const localEcho=sessionOutbox.list(m.chat_id).some(e=>(e.serverId||e.id)===m.id);sessionOutbox.observe(m);m=mergeKnownReactions([m],state.reactionStates)[0];const atBottom=conversation.isNearBottom(),c=state.chats.find(x=>x.id===m.chat_id);if(c){c.last_message_id=m.id;c.last_message_at=m.timestamp;c.last_body=m.body;c.last_type=m.type;c.last_from_me=m.from_me;c.last_sender_name=m.sender_name;state.chats.sort((a,b)=>(b.last_message_at||0)-(a.last_message_at||0));renderChatList();renderConversationHeader()}else{loadChats({render:false}).then(()=>{renderChatList();renderConversationHeader()}).catch(()=>{})}if(state.selectedChatId===m.chat_id&&app.classList.contains('open')){if(!state.messages.some(x=>x.id===m.id)){state.messages.push(m);if(atBottom&&state.messages.length>500)state.messages.splice(0,state.messages.length-500);state.messageCache.set(m.chat_id,{messages:[...state.messages],hasOlder:state.hasOlder,at:Date.now()});if(state.view==='chat'){await conversation.renderMessages();if(atBottom||imageScrollIntent?.messageId===m.id){const ownImage=imageScrollIntent?.messageId===m.id;conversation.scrollBottom(ownImage?{initial:true,force:true}:{});if(ownImage)imageScrollIntent=null}else if(!localEcho){state.newWhileReading++;conversation.updateNewButton()}}if(earlyMediaEvents.delete(m.id)){refreshSelectedMessages().catch(()=>{})}}markVisibleChatRead();return}if(m.from_me||state.chatStates.get(m.chat_id)?.closed)return;if(!Number.isSafeInteger(state.chatStates.get(m.chat_id)?.unread_sequence)){state.unread.set(m.chat_id,(state.unread.get(m.chat_id)||0)+1);renderChatList()}if(state.mirrorOnly&&state.followNewMessages&&!state.chatPickerOpen&&!m.silent&&!chatMuted(state.chatStates.get(m.chat_id))&&!state.chatStates.get(m.chat_id)?.closed){selectChat(m.chat_id)}});
 bus.on('live:media',async d=>{
   if(state.selectedChatId!==d.chatId)return;
   if(state.view==='gallery'){gallery.refresh();return}
   if(state.view!=='chat')return;
 
-  const messageId=d.messageId||d.media?.MessageID||d.media?.message_id;
+  const messageId=d.messageId;
   const index=state.messages.findIndex(m=>m.id===messageId);
   if(index<0){
     if(messageId){
@@ -642,10 +656,10 @@ bus.on('live:media',async d=>{
   const current=state.messages[index];
   state.messages[index]={
     ...current,
-    media_id: media.ID||media.id||current.media_id||messageId,
-    media_status: media.Status||media.status||d.status||'ready',
-    mime_type: media.MimeType?.String||media.mime_type||current.mime_type,
-    filename: media.Filename?.String||media.filename||current.filename
+    media_id: media.ID||current.media_id||messageId,
+    media_status: media.Status||d.status||'ready',
+    mime_type: media.MimeType?.String||current.mime_type,
+    filename: media.Filename?.String||current.filename
   };
 
   const anchor=conversation.captureScrollAnchor();

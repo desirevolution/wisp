@@ -1,5 +1,5 @@
 import { LitElement, html } from 'lit';
-import { EMOJI_GROUPS, EMOJI_ALIASES, recentEmojis } from '../lib/emoji.js';
+import { EMOJI_GROUPS, EMOJI_GROUP_NAMES, EMOJI_ALIASES, recentEmojis } from '../lib/emoji.js';
 
 export class WispEmojiPicker extends LitElement {
   static properties = { selected: { type: String }, disabled: { type: Boolean } };
@@ -24,7 +24,7 @@ export class WispEmojiPicker extends LitElement {
     const recent = recentEmojis();
     return html`<div @keydown=${this.keydown}>
       ${recent.length ? html`<div class="emoji-label">Recent</div><div class="emoji-grid">${recent.map(e => this.button(e))}</div>` : null}
-      ${EMOJI_GROUPS.map((group, i) => html`<div class="emoji-label">${i ? 'Gestures' : 'Smileys'}</div><div class="emoji-grid">${group.map(e => this.button(e))}</div>`)}
+      ${EMOJI_GROUPS.map((group, i) => html`<div class="emoji-label">${EMOJI_GROUP_NAMES[i] ?? ''}</div><div class="emoji-grid">${group.map(e => this.button(e))}</div>`)}
     </div>`;
   }
 }

@@ -22,9 +22,17 @@ export function createDrafts({ storage = browserStorage() } = {}) {
     entries.set(chat, { ...old, ...patch, revision });
     if (chat && ('text' in patch || 'reply' in patch || 'serverRevision' in patch)) {
       const { text, reply, serverRevision } = get(chat);
-      if (text || reply || serverRevision) Object.defineProperty(saved, chat, { value: { text, reply, serverRevision }, writable: true, configurable: true, enumerable: true });
-      else delete saved[chat];
-      try { storage?.setItem(STORAGE_KEY, JSON.stringify(saved)); } catch { /* keep in-memory drafts functional */ }
+      // Re-read instead of rewriting the in-memory snapshot: another tab may
+      // have saved drafts for other chats since module load.
+      let fresh = saved;
+      try {
+        const value = JSON.parse(storage?.getItem(STORAGE_KEY) || '{}');
+        if (value && typeof value === 'object' && !Array.isArray(value)) fresh = value;
+      } catch { /* keep the module-load snapshot */ }
+      if (text || reply || serverRevision) fresh[chat] = { text, reply, serverRevision };
+      else delete fresh[chat];
+      saved = fresh;
+      try { storage?.setItem(STORAGE_KEY, JSON.stringify(fresh)); } catch { /* keep in-memory drafts functional */ }
     }
     for (const listener of listeners) listener(chat);
     return get(chat);
