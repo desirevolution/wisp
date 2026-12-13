@@ -21,9 +21,10 @@ type Store struct {
 	DB         *sql.DB
 	overrideMu sync.RWMutex
 	overrides  map[string]string
-	healthMu   sync.Mutex
-	healthAt   time.Time
-	healthErr  error
+	healthMu       sync.Mutex
+	healthAt       time.Time
+	healthErr      error
+	healthChecking bool
 }
 
 func Open(path string) (*Store, error) {
@@ -353,32 +354,45 @@ func (s *Store) Messages(chat string, limit int, before *int64, beforeID string)
 }
 
 // Health runs PRAGMA quick_check, which costs O(database size). /health is
-// polled by monitoring, so the result is cached for a short window; a slow
-// probe must not block message saves on the single connection.
+// polled by monitoring, so the result is cached for a short window. Only the
+// first probe blocks: later refreshes run in the background, because a large
+// check would otherwise stall message saves on the single connection.
 func (s *Store) Health() error {
 	s.healthMu.Lock()
 	defer s.healthMu.Unlock()
 	if time.Since(s.healthAt) < 30*time.Second {
 		return s.healthErr
 	}
+	if !s.healthAt.IsZero() {
+		if !s.healthChecking {
+			s.healthChecking = true
+			// The window must restart here: with a monitor polling every 10 s,
+			// an aging cache would otherwise spawn a quick_check on every poll.
+			s.healthAt = time.Now()
+			go func() {
+				err := s.quickCheck()
+				s.healthMu.Lock()
+				s.healthChecking = false
+				s.healthErr = err
+				s.healthMu.Unlock()
+			}()
+		}
+		return s.healthErr
+	}
+	err := s.quickCheck()
+	s.healthAt, s.healthErr = time.Now(), err
+	return err
+}
+
+func (s *Store) quickCheck() error {
 	var result string
 	if err := s.DB.QueryRow(`PRAGMA quick_check`).Scan(&result); err != nil {
-		s.healthAt, s.healthErr = time.Now(), err
 		return err
 	}
 	if result != "ok" {
-		s.healthAt, s.healthErr = time.Now(), fmt.Errorf("sqlite quick_check: %s", result)
-		return s.healthErr
+		return fmt.Errorf("sqlite quick_check: %s", result)
 	}
-	s.healthAt, s.healthErr = time.Now(), nil
 	return nil
-}
-func (s *Store) Stats() map[string]any {
-	var c, m, media int64
-	s.DB.QueryRow(`SELECT COUNT(*) FROM chats`).Scan(&c)
-	s.DB.QueryRow(`SELECT COUNT(*) FROM messages`).Scan(&m)
-	s.DB.QueryRow(`SELECT COUNT(*) FROM media WHERE status='ready'`).Scan(&media)
-	return map[string]any{"chats": c, "messages": m, "media": media}
 }
 func (s *Store) String() string { return fmt.Sprintf("store(%p)", s) }
 
@@ -469,10 +483,6 @@ func (s *Store) Media(id string) (*MediaRow, error) {
 }
 
 var urlRE = regexp.MustCompile(`https?://[^\s<>()]+`)
-
-func (s *Store) Search(q string, limit int) (map[string]any, error) {
-	return s.SearchContext(context.Background(), q, limit, "")
-}
 
 func (s *Store) SearchContext(ctx context.Context, q string, limit int, chat string) (map[string]any, error) {
 	if limit < 1 {

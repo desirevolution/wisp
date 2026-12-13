@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -98,7 +99,50 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("/api/events", s.sse)
 	m.HandleFunc("/api/media/", s.media)
 	m.HandleFunc("/", s.static)
-	return m
+	// Authentication belongs to the reverse proxy, so CSRF protection cannot use
+	// tokens. A hostile page can fire credential-bearing POSTs without preflight
+	// unless write requests with a cross-site origin are rejected.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if crossSiteWrite(r) {
+			jsonOut(w, http.StatusForbidden, map[string]string{"error": "cross-site request rejected"})
+			return
+		}
+		m.ServeHTTP(w, r)
+	})
+}
+
+// crossSiteWrite reports a state-changing request that a browser fires from
+// another site. Browsers send Sec-Fetch-Site on every fetch and Origin on every
+// cross-origin one; tools without these headers (curl, native clients) pass.
+func crossSiteWrite(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	site := r.Header.Get("Sec-Fetch-Site")
+	if site == "cross-site" {
+		return true
+	}
+	// The browser verifies same-origin itself; trust it even when a proxy
+	// rewrote the Host header and forwarded no X-Forwarded-Host.
+	if site == "same-origin" {
+		return false
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil {
+		return true
+	}
+	// The browser-visible host: the proxy may rewrite the Host header, then it
+	// must forward the original one in X-Forwarded-Host for this to match.
+	host := r.Host
+	if xfh := r.Header.Get("X-Forwarded-Host"); xfh != "" {
+		host = xfh
+	}
+	return parsed.Host != host
 }
 func jsonOut(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -507,6 +551,10 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 	}
 	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	// The mime type is peer-controlled. sandbox strips scripts from anything a
+	// contact can make the browser open on this origin (SVG, HTML documents).
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	name := filepath.Base(row.Path.String)
 	if row.Filename.Valid {
 		name = strings.NewReplacer("\"", "_", "\r", "_", "\n", "_").Replace(row.Filename.String)

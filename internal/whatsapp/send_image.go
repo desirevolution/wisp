@@ -197,7 +197,7 @@ func (s *Service) SendImage(ctx context.Context, chat, caption, replyTo string, 
 	}
 	_ = s.store.SaveMediaPayload(id, m.Raw)
 	s.rememberMedia(id, imageMsg)
-	row, err := s.store.MediaReady(id, details.mime, "image", path, int64(len(data)))
+	row, err := s.store.MediaReady(id, details.mime, "image"+safeExt(details.mime, ""), path, int64(len(data)))
 	if err == nil {
 		keep = true
 	} else {

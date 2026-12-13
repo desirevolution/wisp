@@ -46,13 +46,6 @@ func (s *Store) SaveReaction(r model.Reaction) (bool, error) {
 	}
 	return n > 0, tx.Commit()
 }
-func (s *Store) Reactions(ctx context.Context, chat, id string) ([]model.Reaction, error) {
-	state, err := s.ReactionState(ctx, chat, id)
-	if err != nil {
-		return nil, err
-	}
-	return state.Reactions, nil
-}
 func (s *Store) ReactionState(ctx context.Context, chat, id string) (*model.ReactionState, error) {
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {

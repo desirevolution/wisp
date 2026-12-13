@@ -9,6 +9,10 @@ Use one Compose file consistently for all operational commands below (add
 
 Wisp has no built-in authentication. The host port is loopback-only by default.
 For other clients, put HTTPS and your own authentication proxy in front of it.
+Write requests from a browser on another site are rejected by the `Origin` and
+`Sec-Fetch-Site` checks. If your proxy rewrites the `Host` header, also forward
+the original one as `X-Forwarded-Host`, otherwise same-origin requests may be
+rejected as cross-site.
 Keep `/api/events` SSE connections streaming and allow up to 10 MiB plus multipart
 overhead for image requests. The image-upload operation allows 90 seconds.
 

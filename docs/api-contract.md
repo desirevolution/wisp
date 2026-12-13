@@ -27,6 +27,11 @@ Endpoints used by the embedded frontend:
 
 Runtime user preferences are persisted in `wisp.db`. Deployment paths, limits,
 mirror-only mode and MQTT remain CLI/environment policy.
+`POST` endpoints reject requests whose `Origin` does not match the request host
+(or `X-Forwarded-Host` when set) or whose `Sec-Fetch-Site` is `cross-site`;
+tools without these headers are unaffected. Responses from `GET /api/media/:id`
+carry `Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`,
+so contact-supplied media can never execute script on the Wisp origin.
 
 MQTT message payload:
 

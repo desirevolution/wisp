@@ -28,11 +28,11 @@ func TestChatCloseMuteAndHistory(t *testing.T) {
 	if !p.Closed {
 		t.Fatal("history reopened chat")
 	}
-	result, err := s.Search("secret", 50)
+	result, err := s.SearchContext(context.Background(), "secret", 50, "")
 	if err != nil || len(result["messages"].([]map[string]any)) != 0 {
 		t.Fatal(result, err)
 	}
-	result, err = s.Search("Arthur", 50)
+	result, err = s.SearchContext(context.Background(), "Arthur", 50, "")
 	if err != nil || len(result["chats"].([]map[string]any)) != 0 {
 		t.Fatal(result, err)
 	}
@@ -64,7 +64,7 @@ func TestChatCloseMuteAndHistory(t *testing.T) {
 	if err != nil || !changed || p.Closed {
 		t.Fatal(p, changed, err)
 	}
-	result, err = s.Search("secret", 50)
+	result, err = s.SearchContext(context.Background(), "secret", 50, "")
 	if err != nil || len(result["messages"].([]map[string]any)) != 1 {
 		t.Fatal(result, err)
 	}
