@@ -17,3 +17,12 @@ updates:
       day: "monday"
       time: "06:00"
     open-pull-requests-limit: 10
+
+  # Dockerfile-Basisimages (z. B. Playwright-Image) müssen zur npm-Version passen
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+    open-pull-requests-limit: 10
