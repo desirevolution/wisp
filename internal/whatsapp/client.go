@@ -41,6 +41,8 @@ type Service struct {
 	readRecovery   readRecoveryState
 	readWake       chan struct{}
 	readTransport  readSyncTransport
+	readBackoffMu  sync.Mutex
+	readBackoff    map[int64]*readSyncBackoff
 
 	outgoingMu             sync.Mutex
 	outgoingPending        map[string]chan struct{}
@@ -94,7 +96,7 @@ func New(st *store.Store, b *buspkg.Bus, o Options) *Service {
 	if o.InitialMessagesPerChat < 1 {
 		o.InitialMessagesPerChat = defaultInitialMessagesPerChat
 	}
-	return &Service{readWake: make(chan struct{}, 1), status: model.Status{State: "starting"}, store: st, bus: b, historyWait: make(map[string][]chan struct{}), groupNames: make(map[string]string), mediaRecent: make(map[string]whatsmeow.DownloadableMessage), mediaRetryPending: make(map[string]*mediaRetryAttempt), mediaRoot: o.MediaDir, maxMediaBytes: int64(o.MaxMediaMB) * 1024 * 1024, initialChatLimit: o.InitialChatLimit, initialMessagesPerChat: o.InitialMessagesPerChat}
+	return &Service{readWake: make(chan struct{}, 1), readBackoff: make(map[int64]*readSyncBackoff), status: model.Status{State: "starting"}, store: st, bus: b, historyWait: make(map[string][]chan struct{}), groupNames: make(map[string]string), mediaRecent: make(map[string]whatsmeow.DownloadableMessage), mediaRetryPending: make(map[string]*mediaRetryAttempt), mediaRoot: o.MediaDir, maxMediaBytes: int64(o.MaxMediaMB) * 1024 * 1024, initialChatLimit: o.InitialChatLimit, initialMessagesPerChat: o.InitialMessagesPerChat}
 }
 func (s *Service) Status() model.Status { s.mu.RLock(); defer s.mu.RUnlock(); return s.status }
 func (s *Service) set(p model.Status) {

@@ -66,6 +66,7 @@ func TestReadSyncModesRetryAndGroupSenders(t *testing.T) {
 	}
 	f.calls = nil
 	f.fail = false
+	s.readBackoff = nil // elapsed backoff
 	s.flushReadSync(context.Background())
 	if len(f.calls) != 2 || f.calls[0].kind != types.ReceiptTypeReadSelf || f.calls[1].kind != types.ReceiptTypeReadSelf || f.calls[0].sender == f.calls[1].sender {
 		t.Fatal(f.calls)
@@ -178,6 +179,42 @@ func TestAlreadyReadIncomingStillSynchronizesAndChunksReceipts(t *testing.T) {
 	}
 }
 
+func TestFailedReadSyncJobBacksOffInsteadOfRetryingEveryTick(t *testing.T) {
+	s := mentionService(t)
+	f := &fakeReadTransport{fail: true}
+	s.readTransport = f
+	s.SetReadMode(store.ReadModeSelf)
+	sender := "123@s.whatsapp.net"
+	if err := s.store.SaveLive(model.Message{ID: "one", WhatsAppID: "one", ChatID: sender, SenderID: &sender, Timestamp: 10, Type: "chat"}, "C", "private"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.MarkChatReadThrough(sender, 1, "one"); err != nil {
+		t.Fatal(err)
+	}
+	s.flushReadSync(context.Background())
+	if len(f.patches) != 1 {
+		t.Fatal(f.patches)
+	}
+	s.flushReadSync(context.Background())
+	if len(f.patches) != 1 {
+		t.Fatal("backoff did not delay the retry", f.patches)
+	}
+	f.fail = false
+	for _, b := range s.readBackoff {
+		b.next = time.Time{}
+	}
+	s.flushReadSync(context.Background())
+	if len(f.patches) != 2 {
+		t.Fatal(f.patches)
+	}
+	jobs, _ := s.store.ReadSyncJobs()
+	if len(jobs) != 0 {
+		t.Fatal(jobs)
+	}
+	if len(s.readBackoff) != 0 {
+		t.Fatal("successful send left backoff state", s.readBackoff)
+	}
+}
 func TestDeletedLatestMessageCanBoundReadWithoutReceipt(t *testing.T) {
 	s := mentionService(t)
 	f := &fakeReadTransport{}
@@ -210,6 +247,7 @@ func TestRetryDoesNotLetNewerBoundaryOvertakeFailedChat(t *testing.T) {
 		t.Fatal("newer boundary overtook failed read", f.patches)
 	}
 	f.fail = false
+	s.readBackoff = nil // elapsed backoff
 	s.flushReadSync(context.Background())
 	if len(f.patches) != 3 {
 		t.Fatal(f.patches)

@@ -22,6 +22,39 @@ type readSyncTransport interface {
 	SendAppState(context.Context, appstate.PatchInfo) error
 }
 
+// A failing app-state patch (e.g. WhatsApp 500 on regular_low) must not be
+// retried every 15 s forever: each failure doubles the delay up to 10 min.
+// A completed collection recovery clears the map, because the rebuilt state
+// may accept the patch again.
+type readSyncBackoff struct {
+	failures int
+	next     time.Time
+}
+
+func readSyncBackoffDelay(failures int) time.Duration {
+	delay := 15 * time.Second
+	for i := 1; i < failures; i++ {
+		delay *= 2
+		if delay >= 10*time.Minute {
+			return 10 * time.Minute
+		}
+	}
+	return delay
+}
+
+func (s *Service) recordReadSyncFailure(jobID int64) time.Duration {
+	s.readBackoffMu.Lock()
+	defer s.readBackoffMu.Unlock()
+	b := s.readBackoff[jobID]
+	if b == nil {
+		b = &readSyncBackoff{}
+		s.readBackoff[jobID] = b
+	}
+	b.failures++
+	b.next = time.Now().Add(readSyncBackoffDelay(b.failures))
+	return time.Until(b.next).Round(time.Second)
+}
+
 func (s *Service) WakeReadSync() {
 	select {
 	case s.readWake <- struct{}{}:
@@ -76,18 +109,30 @@ func (s *Service) flushReadSync(ctx context.Context) {
 		if ctx.Err() != nil || s.readRecoveryPending() {
 			return
 		}
+		s.readBackoffMu.Lock()
+		b := s.readBackoff[job.ID]
+		s.readBackoffMu.Unlock()
+		if b != nil && time.Now().Before(b.next) {
+			// Wait out the backoff; other jobs of this chat share the same patch.
+			failedChats[job.Chat] = true
+			continue
+		}
 		sent, sendErr := s.sendQueuedRead(ctx, transport, job)
 		err = sendErr
 		if err != nil {
-			log.Printf("[read-sync] event=send_failed job=%d mode=%s error=%q", job.ID, job.Mode, err)
-			if isReadAppStateHashError(err) {
-				s.queueReadRecovery(err, false)
+			delay := s.recordReadSyncFailure(job.ID)
+			log.Printf("[read-sync] event=send_failed job=%d mode=%s retry_in=%s error=%q", job.ID, job.Mode, delay, sendErr)
+			if isReadAppStateHashError(sendErr) {
+				s.queueReadRecovery(sendErr, false)
 				return // regular_low is shared by all chats; stop the failure storm.
 			}
 			// Keep per-chat order on retries, while other chats can make progress.
 			failedChats[job.Chat] = true
 			continue
 		}
+		s.readBackoffMu.Lock()
+		delete(s.readBackoff, job.ID)
+		s.readBackoffMu.Unlock()
 		if err = s.store.DeleteReadSyncJob(job.ID); err != nil {
 			log.Printf("[read-sync] event=ack_failed job=%d error=%q", job.ID, err)
 			return

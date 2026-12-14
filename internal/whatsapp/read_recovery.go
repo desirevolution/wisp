@@ -74,6 +74,10 @@ func (s *Service) onReadAppStateComplete(e *events.AppStateSyncComplete) {
 		s.readRecovery.fullTried = false
 	}
 	s.readRecoveryMu.Unlock()
+	// The rebuilt collection may accept the previously failing patches again.
+	s.readBackoffMu.Lock()
+	s.readBackoff = make(map[int64]*readSyncBackoff)
+	s.readBackoffMu.Unlock()
 	if pending {
 		log.Printf("[read-sync] event=recovery_complete collection=regular_low version=%d primary_snapshot=%t", e.Version, e.Recovery)
 	}
