@@ -6,7 +6,7 @@ COPY frontend ./frontend
 COPY internal/model/emojis.json ./internal/model/emojis.json
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS backend
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS backend
 WORKDIR /src
 COPY go.mod go.sum ./
 # Download the complete pinned graph, including indirect modules, before the

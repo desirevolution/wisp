@@ -1,5 +1,5 @@
 FROM node:26-bookworm-slim AS node
-FROM golang:1.26-bookworm AS go
+FROM golang:1.27-bookworm AS go
 # Keep this tag identical to the playwright version in package.json: a newer
 # headless shell (159) flakily reports prefers-reduced-motion: reduce mid-test
 # and breaks the chat-entrance fade assertions. Bump both together and re-run
