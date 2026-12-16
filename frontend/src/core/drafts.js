@@ -1,7 +1,8 @@
 // Only text/reply are persisted. Files, pending requests and errors stay in memory.
-const STORAGE_KEY = 'wisp.drafts.v1';
+
 function browserStorage() { try { return globalThis.localStorage; } catch { return null; } }
-export function createDrafts({ storage = browserStorage() } = {}) {
+export function createDrafts({ storage = browserStorage(), account='' } = {}) {
+  const STORAGE_KEY='wisp.drafts.v1'+(account?'.'+account:'');
   const entries = new Map(), listeners = new Set();
   let saved = {};
   try { const value = JSON.parse(storage?.getItem(STORAGE_KEY) || '{}'); if (value && typeof value === 'object' && !Array.isArray(value)) saved = value; } catch { /* unavailable or corrupt */ }
@@ -45,4 +46,5 @@ export function createDrafts({ storage = browserStorage() } = {}) {
   const hasUnpersistedImages = () => [...entries.values()].some(draft => draft.image || draft.preparingImage);
   return { get, update, invalidate, hasUnpersistedImages, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
 }
-export const sessionDrafts = createDrafts();
+export let sessionDrafts=createDrafts({storage:null});
+export function bindDrafts(account){sessionDrafts=createDrafts({account})}

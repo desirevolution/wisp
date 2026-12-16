@@ -228,3 +228,25 @@ The timeline and message-context responses may include a `location` object with
 `latitude`, `longitude`, optional `name` and `address`, and a `live` boolean.
 A live location represents the first point Wisp received for that message.
 Use `GET /api/search?q=...&chat=...` to limit message results to one chat.
+
+## R2 P5 account binding and recovery
+
+While connected, `GET /api/status` exposes an opaque 64-character lowercase hex
+identifier in `whatsapp.account`. The SSE connection payload uses the same
+field. The identifier is an HMAC of the WhatsApp user ID under a random key in
+the installation database. It can change if the database is replaced.
+
+For text sends, image sends and reactions the embedded client must supply
+`X-Wisp-Account` with that exact identifier. The server checks it immediately
+before dispatch and rejects an unknown or mismatched account with HTTP 409.
+Read acknowledgements from the browser also carry the header. This check
+prevents an old tab from sending against a different account. Authentication
+remains the responsibility of the reverse proxy. Deploy the client and server
+together and refresh any old open tabs.
+
+A history page may contain fewer rows than requested. Continue with the first
+row's `beforeTs` and `beforeId`. With `localOnly=1`, an empty page indicates
+the local boundary. A remote history request without a usable local page
+returns HTTP 503 for temporary unavailability or HTTP 504 for a timeout.
+If the SSE queue overflows, the browser reconnects and pages backwards from
+the newest messages until it confirms overlap with a previous REST snapshot.

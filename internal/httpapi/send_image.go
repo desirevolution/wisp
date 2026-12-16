@@ -65,8 +65,17 @@ func (s *Server) sendImage(w http.ResponseWriter, r *http.Request, chat string) 
 		jsonOut(w, code, map[string]string{"error": msg})
 		return
 	}
+	if mime := http.DetectContentType(data); mime != "image/jpeg" && mime != "image/png" {
+		jsonOut(w, 400, map[string]string{"error": "Choose a PNG or JPEG image"})
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
+	s.accountMu.RLock()
+	defer s.accountMu.RUnlock()
+	if !s.checkAccount(w, r) {
+		return
+	}
 	id, err := s.wa.SendImage(ctx, chat, caption, reply, data, r.Header.Get("X-Wisp-Message-ID"))
 	if err != nil {
 		code := 502

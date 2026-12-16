@@ -10,7 +10,7 @@ export function createPwaService({ store, apiJson, onStateChange = () => {}, onU
   let lastCheck = 0;
   let operation = Promise.resolve();
   let toggling = null;
-  const set = (key, value) => { store.set(key, value); onStateChange(); return value; };
+  const set = (key, value) => { store.updateDevice({[key]:value}); onStateChange(); return value; };
   const supported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   const serial = task => {
     const next = operation.then(task);
@@ -173,7 +173,7 @@ export function createPwaService({ store, apiJson, onStateChange = () => {}, onU
 
   function togglePush() {
     if (toggling) return toggling;
-    toggling = (store.get('pushEnabled') ? disablePush() : enablePush()).finally(() => { toggling = null; });
+    toggling = (store.device.pushEnabled ? disablePush() : enablePush()).finally(() => { toggling = null; });
     return toggling;
   }
 
@@ -185,7 +185,7 @@ export function createPwaService({ store, apiJson, onStateChange = () => {}, onU
   }
 
   async function installApp() {
-    const prompt = store.get('installPrompt');
+    const prompt = store.device.installPrompt;
     if (!prompt) return;
     set('installPrompt', null);
     await prompt.prompt();
@@ -198,7 +198,7 @@ export function createPwaService({ store, apiJson, onStateChange = () => {}, onU
   }
 
   function onAppInstalled() {
-    store.update({ installPrompt: null, isStandalone: true });
+    store.updateDevice({ installPrompt: null, isStandalone: true });
     onStateChange();
   }
 

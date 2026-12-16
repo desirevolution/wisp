@@ -12,7 +12,7 @@ const rows=()=>[
 const server=createServer(async(req,res)=>{
  const u=new URL(req.url,'http://fixture'),json=data=>{res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(data))};
  if(req.method==='POST'){mutations++;return json({})}
- if(u.pathname==='/api/status')return json({whatsapp:{state:'connected'},send:{enabled:true}});
+ if(u.pathname==='/api/status')return json({whatsapp:{state:'connected',account:'a'.repeat(64)},send:{enabled:true}});
  if(u.pathname==='/api/config')return json({sendEnabled:true,mirrorOnly:false});
  if(u.pathname==='/api/chats')return json([{id:chat,name:'Actions test',type:'group'}]);
  if(u.pathname.includes('/messages'))return json(rows());
@@ -35,7 +35,7 @@ try{
     write:async items=>{if(window.rejectCopy)throw Error('denied');const blob=await items[0].getType('image/png');window.writes.push({type:blob.type,header:[...new Uint8Array(await blob.arrayBuffer()).slice(0,8)],size:blob.size})}
    }});
   });
-  if(mirror){await context.route('**/api/status',r=>r.fulfill({json:{whatsapp:{state:'connected'},send:{enabled:false}}}));await context.route('**/api/config',r=>r.fulfill({json:{sendEnabled:false,mirrorOnly:true}}))}
+  if(mirror){await context.route('**/api/status',r=>r.fulfill({json:{whatsapp:{state:'connected',account:'a'.repeat(64)},send:{enabled:false}}}));await context.route('**/api/config',r=>r.fulfill({json:{sendEnabled:false,mirrorOnly:true}}))}
   page.setDefaultTimeout(8000);await page.goto(base);await page.locator(`#chatList [data-id="${chat}"]`).click();await page.locator('[data-message-id="photo"]').waitFor();
   await page.waitForFunction(()=>!document.querySelector('#app').classList.contains('chat-revealing'));
   return {context,page,errors};

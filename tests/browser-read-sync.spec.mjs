@@ -11,7 +11,7 @@ const server=createServer(async(req,res)=>{
  const path=new URL(req.url,'http://local').pathname;
  const json=(value,status=200)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(value))};
  if(path==='/api/events'){res.writeHead(200,{'content-type':'text/event-stream'});res.write(': ready\n\n');streams.add(res);req.on('close',()=>streams.delete(res));return}
- if(path==='/api/status')return json({whatsapp:{state:'connected'},send:{enabled:true},push:{},chat_states:[]});
+ if(path==='/api/status')return json({whatsapp:{state:'connected',account:'a'.repeat(64)},send:{enabled:true},push:{},chat_states:[]});
  if(path==='/api/config'){
   if(req.method==='POST'){
    let raw='';for await(const chunk of req)raw+=chunk;

@@ -6,6 +6,7 @@ for(const key of ['document','customElements','HTMLElement','Element','Node','Ev
 globalThis.window=win;
 let next=0;const revoked=[];URL.createObjectURL=()=>`blob:test-${++next}`;URL.revokeObjectURL=url=>revoked.push(url);
 await import('../frontend/src/components/wisp-composer.js');
+const transport=await import('../frontend/src/services/outbox.js');transport.bindOutbox('fixture');transport.allowSending();
 const {sessionOutbox}=await import('../frontend/src/services/outbox.js');
 const {sessionDrafts}=await import('../frontend/src/core/drafts.js');
 const c=document.createElement('wisp-composer');c.chatId='group@g.us';document.body.append(c);await c.updateComplete;

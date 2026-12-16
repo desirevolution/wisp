@@ -1,0 +1,6 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "files": {"includes":["frontend/src/**/*.ts","tests/**/*.ts"]},
+  "formatter":{"indentStyle":"space","lineWidth":100},
+  "javascript":{"formatter":{"quoteStyle":"single"}}
+}

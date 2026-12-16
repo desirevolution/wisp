@@ -14,6 +14,8 @@ win.HTMLElement.prototype.showPopover=function(){this.setAttribute('data-test-op
 win.HTMLElement.prototype.hidePopover=function(){this.removeAttribute('data-test-open')};
 await import('../frontend/src/components/wisp-composer.js');
 await import('../frontend/src/components/wisp-message-list.js');
+const transport=await import('../frontend/src/services/outbox.js');
+transport.bindOutbox('fixture');transport.allowSending();
 const {sessionOutbox}=await import('../frontend/src/services/outbox.js');
 const {sessionDrafts}=await import('../frontend/src/core/drafts.js');
 const composer=document.createElement('wisp-composer');composer.chatId='a';document.body.append(composer);await composer.updateComplete;
@@ -76,6 +78,24 @@ list.querySelector('.quoted-message').click();assert.equal(quoted.message_id,'ph
 list.messages=[{...list.messages[0],reply:{message_id:'missing',type:'image',sender_name:'Bea'}}];
 await list.updateComplete;assert.equal(list.querySelector('.quote-thumbnail'),null);
 assert.ok(list.querySelector('.quoted-message').textContent.includes('Image'));
+// Count comment markers too. Element counts alone miss retained repeat boundaries.
+const switchingList=document.createElement('wisp-message-list');
+switchingList.hasSelection=true;document.body.append(switchingList);
+let baseline;
+for(let i=0;i<12;i++){
+ const chat=i%2?'b':'a';
+ switchingList.chatId=chat;
+ switchingList.messages=Array.from({length:10},(_,j)=>({...original,id:chat+j,chat_id:chat,timestamp:1000+j}));
+ await switchingList.updateComplete;
+ baseline??=switchingList.childNodes.length;
+ assert.equal(switchingList.childNodes.length,baseline);
+ const first=switchingList.querySelector('[data-message-id]');
+ assert.ok(first);
+ switchingList.messages=[...switchingList.messages];
+ await switchingList.updateComplete;
+ assert.equal(switchingList.querySelector('[data-message-id]'),first);
+}
+switchingList.remove();
 composer.remove();list.remove();console.log('Message DOM: action events, all incoming emoji, remove, picker subset, toggle, escaping and mirror mode passed');
 Object.defineProperty(globalThis,'navigator',{configurable:true,value:win.navigator});
 for(const key of ['location','history'])globalThis[key]=win[key];
@@ -87,7 +107,7 @@ let reconnectEdits=[];
 globalThis.fetch=async url=>{
  const u=new URL(url,'http://localhost');const path=decodeURIComponent(u.pathname);
  let data={},status=200;
- if(path==='/api/status')data={whatsapp:{state:'connected'},send:{enabled:true}};
+ if(path==='/api/status')data={whatsapp:{state:'connected',account:'a'.repeat(64)},send:{enabled:true}};
  else if(path==='/api/config')data={sendEnabled:true,mirrorOnly:false,followNewMessages:false};
  else if(path==='/api/chats')data=[{id:chat,name:'Group',type:'group',last_message_at:first.timestamp},{id:second,name:'Second',type:'group',last_message_at:first.timestamp-1}];
  else if(path.endsWith('/context')){data={error:'Message not found'};status=404}

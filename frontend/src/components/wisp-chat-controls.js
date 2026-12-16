@@ -1,6 +1,6 @@
 import { LitElement, html } from 'lit';
 import { icon } from '../lib/icons.js';
-import { apiJson } from '../lib/api.js';
+import { apiJson } from '../lib/api.ts';
 import { chatMuted, muteLabel } from '../core/chat-state.js';
 
 export class WispChatControls extends LitElement {

@@ -1,3 +1,4 @@
+import { StoreController } from '../core/store-controller.ts';
 import { LitElement, html, nothing } from 'lit';
 
 function friendlyError(status = {}) {
@@ -6,12 +7,17 @@ function friendlyError(status = {}) {
 }
 
 export class WispConnection extends LitElement {
+  storeController = new StoreController(this);
+  set source(value) {
+    this._source = value;
+    this.storeController.bind(value);
+  }
   static properties = { status: { attribute: false } };
   constructor() { super(); this.status = { state: 'starting' }; }
   createRenderRoot() { return this; }
   reconnect() { this.dispatchEvent(new CustomEvent('connection-reconnect', { bubbles: true, composed: true })); }
   render() {
-    const status = this.status || {};
+    const status = this._source?.connection ?? this.status ?? {};
     const state = status.state;
     const q = status.qr;
     let title = 'Starting Wisp';

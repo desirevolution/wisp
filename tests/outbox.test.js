@@ -28,3 +28,15 @@ test('a remote close revision also invalidates snapshots restored after startup'
  let load;const removed=[];const outbox=createOutbox({storage:{load:()=>new Promise(done=>load=done),put:async()=>{},remove:async id=>removed.push(id)},transport:async()=>{throw Error('must not send')}});
  outbox.invalidate('a',2);load([{id:'old',chatId:'a',text:'discarded',serverRevision:1,status:'failed',createdAt:1}]);await outbox.ready;assert.equal(outbox.list().length,0);assert.deepEqual(removed,['old']);
 });
+test('a late echo replaces the acknowledged row even with a different server ID',async()=>{
+ const outbox=createOutbox({newId:()=> 'local',transport:async()=>({id:'server'})});
+ const job=outbox.enqueue({chatId:'a',text:'one'});
+ assert.equal(await job.done,true);
+ assert.deepEqual(outbox.merge('a',[]).map(row=>row.id),['server']);
+ const echo={id:'server',chat_id:'a',from_me:1,type:'chat',body:'one',timestamp:1};
+ for(let i=0;i<2;i++){
+  outbox.observe(echo);
+  assert.deepEqual(outbox.merge('a',[echo]),[echo]);
+ }
+ assert.equal(outbox.list('a').length,0);
+});

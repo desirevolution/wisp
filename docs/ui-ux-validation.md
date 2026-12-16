@@ -70,8 +70,8 @@ Based on the newly uploaded `wisp-main(7).zip`.
 - Vite production build passes.
 - Full Chromium desktop/mobile suite passes, including the previous cached-refresh
   reading-anchor regression.
-- Additional real-browser frame sampling confirms a visible loading interval of
-  at least 150 ms (frame-sampling tolerance 5 ms), hidden target messages and a
+- Additional real-browser frame sampling confirms a delayed loading indicator
+  on slow responses, hidden target messages and a
   disabled composer before reveal, and a positioned list at the first visible frame.
 - A held image request does not block chat reveal. Decoding a 200 × 800 image leaves
   its fallback frame and following message unchanged. Pending, failed and ready SSE
@@ -276,17 +276,17 @@ real Escape key from the trigger, emoji grid or text input; the picker closes
 without discarding the draft or reply. Mobile trigger Escape is covered too.
 
 
-Prepared chat entrance: after hidden layout and two positioning frames, the
-message surface fades from opacity 0 to 1 over 140 ms with ease-out timing.
+After hidden layout and positioning, an uncached
+message surface fades from opacity 0 to 1 over 100 ms with ease-out timing.
 Only the message list animates; no transforms or per-message stagger are used.
 Starting another preparation or returning to the overview cancels the entrance.
 Normal animation completion/cancellation clears its class. Reduced motion
 skips the entrance, with CSS also handling preference changes while it runs.
 Browser frame sampling verifies intermediate opacity values, hidden/transparent
-preparation, correct bottom position from the first revealed frame, one entrance
-per cached visit and no replay for media updates. Desktop/mobile and both
+preparation, correct bottom position from the first revealed frame, no entrance
+on cached visits and no replay for media updates. Desktop/mobile and both
 motion preferences are covered alongside rapid selection and Back cancellation.
-The existing 150 ms loading minimum and independent image loading remain.
+The 150 ms timer controls only the loading indicator. Images load independently.
 
 
 Message action update (19 October 2026):

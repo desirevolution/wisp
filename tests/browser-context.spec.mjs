@@ -19,7 +19,7 @@ const server = createServer(async (req,res) => {
  const captionImage=/^\/api\/media\/caption-(\d+)x(\d+)$/.exec(url.pathname);
  if(captionImage){res.writeHead(200,{'content-type':'image/svg+xml'});res.end(`<svg xmlns="http://www.w3.org/2000/svg" width="${captionImage[1]}" height="${captionImage[2]}"><rect width="100%" height="100%" fill="#238b88"/></svg>`);return}
  if(url.pathname==='/api/media/demo-portrait'){res.writeHead(200,{'content-type':'image/svg+xml'});res.end('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="800"><rect width="200" height="800" fill="#238b88"/></svg>');return}
- if(url.pathname==='/api/status')return json({whatsapp:{state:'connected'},send:{enabled:!mirror}});
+ if(url.pathname==='/api/status')return json({whatsapp:{state:'connected',account:'a'.repeat(64)},send:{enabled:!mirror}});
  if(url.pathname==='/api/config')return json({sendEnabled:!mirror,mirrorOnly:mirror,followNewMessages:false});
  if(url.pathname==='/api/search')return json({chats:[{id:chat,name:'Gruppe',type:'group'}],messages:[{...messages[0],chat_name:'Gruppe'}]});
  if(url.pathname.endsWith('/media')||url.pathname.endsWith('/links'))return json([]);
@@ -44,7 +44,7 @@ const server = createServer(async (req,res) => {
   }
   if(parts[4]==='messages'&&parts[6]==='context')return parts[5]==='missing'?json({error:'Message not found'},404):json(messages);
   if(parts[4]==='messages'&&mediaDemo&&parts[3]===other)return json(url.searchParams.has('beforeTs')?[]:[{id:'known-portrait',chat_id:other,type:'image',has_media:1,media_id:'known-portrait',media_status:'pending',media_width:600,media_height:1200,timestamp:1790763980,from_me:0,reactions:[]},{id:'known-landscape',chat_id:other,type:'image',has_media:1,media_id:'known-landscape',media_status:'pending',media_width:1600,media_height:900,timestamp:1790763990,from_me:0,reactions:[]},{id:'portrait-message',chat_id:other,sender_name:'Demo',sender_id:'demo',body:'Portrait image',type:'image',has_media:1,media_id:'demo-portrait',media_status:'ready',timestamp:1790764000,from_me:0,reactions:[]},{id:'after-portrait',chat_id:other,body:'This message must not move when the image finishes loading.',type:'chat',timestamp:1790764010,from_me:1,reactions:[]}]);
-  if(parts[4]==='messages'&&switchRows)return json(url.searchParams.has('beforeTs')?[]:Array.from({length:60},(_,i)=>({id:`${parts[3]}-${i}`,chat_id:parts[3],sender_id:'demo',sender_name:'Demo',body:`Message ${i}: a longer conversation to check scrolling during chat switching.`,type:'chat',timestamp:1790760000+i*60,from_me:i%2,reactions:[]})));
+  if(parts[4]==='messages'&&switchRows)return json(Array.from({length:60},(_,i)=>({id:`${parts[3]}-${i}`,chat_id:parts[3],sender_id:'demo',sender_name:'Demo',body:`Message ${i}: a longer conversation to check scrolling during chat switching.`,type:'chat',timestamp:1790760000+i*60,from_me:i%2,reactions:[]})).filter(m=>!url.searchParams.has('beforeTs')||m.timestamp<Number(url.searchParams.get('beforeTs'))).slice(-Number(url.searchParams.get('limit')||50)));
   if(parts[4]==='messages')return json(parts[3]===chat?messages:[{id:'h1',chat_id:other,body:'Hallo',type:'chat',timestamp:1790760000,from_me:0,reactions:[]}]);
  }
  try {const file=resolve(root,'.'+(url.pathname==='/'?'/index.html':url.pathname));if(!file.startsWith(root+'/'))throw new Error();const data=await readFile(file);res.writeHead(200,{'content-type':({'.html':'text/html','.js':'application/javascript','.css':'text/css','.json':'application/json','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png'}[extname(file)]||'application/octet-stream')});res.end(data)}catch{res.writeHead(404);res.end()}
@@ -62,6 +62,24 @@ async function pageFor(options,{previous=false}={}){
 try{
  browser=await chromium.launch({headless:true,...(process.env.WISP_CHROME?{executablePath:process.env.WISP_CHROME}:{})});
  if(!process.env.WISP_SWITCH_ONLY){
+ const launch=await browser.newPage({serviceWorkers:'block'});
+ await launch.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}}});
+ for(const link of ['/?chat=g%40g.us&message=m1','/?keep=1#chat=g%40g.us&message=m1']){
+   await launch.goto(base+link);
+   await launch.locator('[data-message-id="m1"]').waitFor();
+   assert.equal(launch.url(),base+(link.includes('keep')?'/?keep=1':'/'));
+   await launch.locator('#settingsBtn').click();
+   await launch.locator('#settings').waitFor();
+   await launch.goBack();
+   await launch.locator('#settings').waitFor({state:'hidden'});
+   assert.equal(await launch.locator('#conversationTitle').textContent(),'Gruppe');
+   await launch.goForward();
+   await launch.locator('#settings').waitFor();
+   await launch.goBack();
+   await launch.locator('#settings').waitFor({state:'hidden'});
+ }
+ await launch.close();
+ console.log('P3 links and settings history passed');
  const {context,page,errors}=await pageFor({viewport:{width:1200,height:850}});
  const row=id=>page.locator(`[data-message-id="${id}"]`).locator('..').locator('..');
  await row('m1').hover();await row('m1').getByRole('button',{name:'Message actions',exact:true}).click();await page.getByRole('button',{name:'Reply',exact:true}).click();
@@ -404,14 +422,34 @@ try{
  await sp.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
  const frames=await sp.evaluate(()=>{window.recordSwitch=false;return window.switchFrames});
  assert.ok(frames.length>0);assert.ok(frames.every(frame=>!frame.skeleton&&Math.abs(frame.top-1100)<2),JSON.stringify(frames));
+ await sp.unroute('**/api/chats/g%40g.us/messages?limit=50');
+ const loadHistory=async page=>{
+  await page.locator('#messages').evaluate(el=>el.dispatchEvent(new CustomEvent('load-older')));
+  await page.locator('[data-message-id="g@g.us-0"]').waitFor();
+ };
+ await loadHistory(sp);
+ const olderRow=sp.locator('[data-message-id="g@g.us-4"]');
+ await olderRow.evaluate(el=>el.scrollIntoView({block:'start'}));
+ const top=await olderRow.evaluate(el=>el.getBoundingClientRect().top);
+ await sp.locator(`[data-id="${other}"]`).click();
+ await sp.locator('[data-message-id="h@g.us-59"]').waitFor();
+ const lookup=sp.waitForRequest(req=>req.url().includes('/messages/g%40g.us-')&&req.url().endsWith('/context'));
+ await sp.locator(`[data-id="${chat}"]`).click();
+ await lookup;
+ await olderRow.waitFor();
+ await sp.waitForFunction(()=>!document.querySelector('#app').classList.contains('chat-preparing'));
+ assert.ok(Math.abs((await olderRow.evaluate(el=>el.getBoundingClientRect().top))-top)<2);
+ assert.equal(await sp.locator('[data-message-id^="g@g.us-"]').count(),60);
+ console.log('Older reading position restored beyond the 50-message cache');
  assert.deepEqual(switching.errors,[]);await switching.context.close();console.log('Chat switching: cached refresh preserves the live reading position without loading frames');
 
  // A successful image POST must reveal its message even without an SSE event,
  // then keep following late media layout. Uploads completed in another chat
  // must never pull that chat away from its reading position.
  const uploaded=await pageFor({viewport:{width:1200,height:850}}),up=uploaded.page;
+ await loadHistory(up);
  const photo={id:'photo-scroll',chat_id:chat,from_me:1,type:'image',body:'Uploaded photo',has_media:1,media_id:'demo-portrait',media_status:'ready',media_width:200,media_height:800,timestamp:1790770000,reactions:[]};
- await up.route('**/api/status',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({version:'v1.2.3',whatsapp:{state:'connected'},send:{enabled:true},update:{current:'v1.2.3',latest:'v1.3.0',url:'https://github.com/desirevolution/wisp/releases/tag/v1.3.0',available:true,comparable:true,checkedAt:1790760000000}})}));
+ await up.route('**/api/status',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({version:'v1.2.3',whatsapp:{state:'connected',account:'a'.repeat(64)},send:{enabled:true},update:{current:'v1.2.3',latest:'v1.3.0',url:'https://github.com/desirevolution/wisp/releases/tag/v1.3.0',available:true,comparable:true,checkedAt:1790760000000}})}));
  await up.getByRole('button',{name:'Open settings',exact:true}).click();
  await up.getByText('Wisp v1.2.3',{exact:true}).waitFor();
  await up.locator('.app-version').getByRole('link',{name:'View release'}).waitFor();
@@ -463,8 +501,9 @@ try{
  const presentation=await mp.evaluate(()=>{window.recordPresentation=false;return window.presentationFrames.filter(frame=>frame.title==='Andere Gruppe')});
  const waiting=presentation.filter(frame=>frame.preparing),revealed=presentation.find(frame=>!frame.preparing);
  assert.ok(waiting.length>0&&revealed,JSON.stringify(presentation));
- assert.ok(revealed.time-waiting[0].time>=145,JSON.stringify(presentation));
- assert.ok(waiting.every(frame=>frame.visibility==='hidden'&&frame.opacity===0&&frame.loading&&frame.disabled),JSON.stringify(presentation));
+ assert.ok(waiting.some(f=>!f.loading)&&waiting.some(f=>f.loading));
+ assert.ok(waiting.find(f=>f.loading).time-waiting[0].time>=110,JSON.stringify(waiting));
+ assert.ok(waiting.every(frame=>frame.visibility==='hidden'&&frame.opacity===0&&frame.disabled),JSON.stringify(presentation));
  assert.ok(presentation.filter(frame=>!frame.preparing).every(frame=>frame.visibility==='visible'&&!frame.loading&&frame.bottom<2));
  assert.ok(presentation.some(frame=>!frame.preparing&&frame.opacity>0&&frame.opacity<1),'Prepared messages must fade in through intermediate opacity values');
  assert.equal(await mp.evaluate(()=>window.revealStarts),1);
@@ -497,7 +536,7 @@ try{
  await mp.locator(`[data-id="${chat}"]`).click();await mp.locator('[data-message-id="g@g.us-59"]').waitFor();
  await mp.locator(`[data-id="${other}"]`).click();await mp.locator('[data-message-id="portrait-message"]').waitFor();
  await mp.waitForFunction(()=>!document.querySelector('#app').classList.contains('chat-revealing'));
- assert.equal(await mp.evaluate(()=>window.revealStarts),3,'Each prepared cached visit fades in once');
+ assert.equal(await mp.evaluate(()=>window.revealStarts),1,'Cached visits skip the entrance');
  const learned=await frame.boundingBox();assert.ok(Math.abs(learned.width/learned.height-.25)<.01,JSON.stringify(learned));
  // Latest selection wins; an older preparation and response cannot reveal over it.
  await mp.evaluate(({chat,other})=>{document.querySelector(`[data-id="${chat}"]`).click();document.querySelector(`[data-id="${other}"]`).click();document.querySelector(`[data-id="${chat}"]`).click()},{chat,other});
@@ -517,14 +556,25 @@ try{
  const failureContext=await browser.newContext({viewport:{width:1000,height:800},serviceWorkers:'block'});
  const failurePage=await failureContext.newPage();
  await failureContext.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}}});
- let failNext=true;
- await failurePage.route('**/api/chats/h%40g.us/messages?limit=50',route=>{if(failNext){failNext=false;return route.fulfill({status:502,contentType:'application/json',body:JSON.stringify({error:'Demo load failure'})})}return route.continue()});
+ let attempts=0; // Initial GET and its automatic retry both fail.
+ await failurePage.route('**/api/chats/h%40g.us/messages?limit=50',route=>{if(++attempts<=2){return route.fulfill({status:502,contentType:'application/json',body:JSON.stringify({error:'Demo load failure'})})}return route.continue()});
  await failurePage.goto(base);await failurePage.locator(`[data-id="${other}"]`).click();
  await failurePage.getByRole('button',{name:'Try again',exact:true}).waitFor();
+ assert.equal(attempts,2);
  assert.equal(await failurePage.locator('#composerInput').isDisabled(),true);
  assert.equal(await failurePage.locator('#messages').evaluate(el=>getComputedStyle(el).visibility),'hidden');
- await failurePage.getByRole('button',{name:'Try again',exact:true}).click();
- await failurePage.locator('[data-message-id="portrait-message"]').waitFor();
+ // A fast response must reveal without waiting for a minimum-duration timer.
+ await failurePage.evaluate(()=>{
+   const schedule=window.setTimeout;
+   window.setTimeout=(fn,ms,...args)=>schedule(fn,ms>=100&&ms<=150?5000:ms,...args);
+   window.loaderShown=false;
+   const loader=document.querySelector('#chatLoading');
+   const button=loader.querySelector('button');
+   button.click();
+   new MutationObserver(()=>{if(!loader.hidden)window.loaderShown=true}).observe(loader,{attributes:true,attributeFilter:['hidden']});
+ });
+ await failurePage.locator('[data-message-id="portrait-message"]').waitFor({timeout:2500});
+ assert.equal(await failurePage.evaluate(()=>window.loaderShown),false);
  assert.equal(await failurePage.locator('#composerInput').isDisabled(),false);
  await failureContext.close();
  // Resolving an unknown image above an older reading position preserves the
@@ -548,7 +598,7 @@ try{
  assert.ok(Math.abs(anchorAfter.y-anchorBefore.top)<2,JSON.stringify({anchorBefore,anchorAfter}));
  await mp.locator('#anchor-regression-list').evaluate(el=>el.remove());
  assert.deepEqual(staged.errors,[]);await staged.context.close();
- console.log('Prepared chat: 150ms quiet loading, hidden layout, disabled input, stable delayed image, learned ratio and latest selection passed');
+ console.log('Prepared chat: delayed loading indicator, hidden layout, disabled input, stable delayed image, learned ratio and latest selection passed');
  // The same prepared reveal runs on mobile; reduced motion skips it on both sizes.
  for(const width of [1200,390])for(const reducedMotion of ['no-preference','reduce']){
   const transition=await pageFor({viewport:{width,height:850},reducedMotion,isMobile:width<701,hasTouch:width<701}),tp=transition.page;

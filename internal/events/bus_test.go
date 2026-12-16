@@ -65,3 +65,31 @@ func TestReliableAllKindRetainsEveryType(t *testing.T) {
 		}
 	}
 }
+
+func TestOverflowClosesOnlySlowBrowser(t *testing.T) {
+	b := New()
+	id, stream := b.SubscribeReliable("*")
+	other, provider := b.SubscribeReliable("message")
+	defer b.Unsubscribe(other)
+	for i := 0; i < maxMailboxQueue+2; i++ {
+		b.Publish(Event{Type: "media"})
+	}
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case _, ok := <-stream:
+			if !ok {
+				b.Unsubscribe(id)
+				b.Publish(Event{Type: "message"})
+				select {
+				case <-provider:
+					return
+				case <-deadline:
+					t.Fatal("provider stopped")
+				}
+			}
+		case <-deadline:
+			t.Fatal("overloaded SSE did not close")
+		}
+	}
+}

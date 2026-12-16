@@ -1,9 +1,7 @@
-import {chatMuted} from '../core/chat-state.js';
+import {compareMessages} from '../core/message-order.ts';
+import {chatMuted,unreadCount} from '../core/chat-state.js';
 
-// The server owns counts and monotonically increasing read positions.
-export function unreadCount(p){
-  return p?.closed?0:Math.max(0,(p?.unread_sequence||0)-(p?.read_sequence||0));
-}
+export {unreadCount};
 
 // The title reflects the shared unread state, independent of the selected chat,
 // search filter or document visibility. Muted/closed chats stay quiet.
@@ -33,7 +31,7 @@ export function createReadTracker({getState,canRead,apiJson,onState,onRead=()=>{
       const chat=state.chats?.find(c=>c.id===id)||state.knownChats?.get(id);
       // Search/context views must not acknowledge a newer, unloaded timeline.
       if(chat?.last_message_id&&!confirmed.some(m=>m.id===chat.last_message_id))return;
-      last=confirmed.reduce((latest,m)=>!latest||(m.timestamp||0)>(latest.timestamp||0)||((m.timestamp||0)===(latest.timestamp||0)&&m.id>latest.id)?m:latest,null);
+      last=confirmed.reduce((latest,m)=>!latest||compareMessages(m,latest)>0?m:latest,null);
       if(!last||!isRendered(last.id))return;
     }
     const syncKey=sync?JSON.stringify([state.readMode,last.id,through]):null;

@@ -1,9 +1,11 @@
+import { AppStore } from '../frontend/src/core/app-store.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPwaService } from '../frontend/src/services/pwa.js';
 
 function setup({ oldKey = [1, 2, 3], existing = true, permission = 'granted', registerError = false } = {}) {
-  const calls = [], values = new Map([['pushEnabled', existing]]);
+  const calls = [], store = new AppStore();
+  store.updateDevice({pushEnabled:existing});
   let sub, failDelete = false, htmlResponse = false;
   const makeSub = key => ({
     endpoint: `https://push.example/${key.join('-')}`,
@@ -28,10 +30,10 @@ function setup({ oldKey = [1, 2, 3], existing = true, permission = 'granted', re
     return { ok: !(failDelete && options.method === 'DELETE'), headers: new Headers({ 'content-type': htmlResponse ? 'text/html' : 'application/json' }), async json() { return { ok: true }; } };
   };
   const service = createPwaService({
-    store: { set: (key, value) => values.set(key, value), get: key => values.get(key) },
+    store,
     apiJson: async () => ({ publicKey: 'AQID' }),
   });
-  return { service, calls, values, setFailDelete: () => { failDelete = true; }, setHTML: () => { htmlResponse = true; } };
+  return { service, calls, store, setFailDelete: () => { failDelete = true; }, setHTML: () => { htmlResponse = true; } };
 }
 
 test('existing matching subscription is synchronized without creating another', async () => {
@@ -52,14 +54,14 @@ test('refresh never enables an opted-out device', async () => {
 test('failed DELETE does not unsubscribe locally or report disabled', async () => {
   const x = setup(); x.setFailDelete();
   await assert.rejects(x.service.disablePush(), /synchronize/);
-  assert.equal(x.values.get('pushEnabled'), true);
+  assert.equal(x.store.device.pushEnabled, true);
   assert.deepEqual(x.calls, ['DELETE']);
 });
 test('disable removes server and browser subscription', async () => {
   const x = setup();
   await x.service.disablePush();
   assert.deepEqual(x.calls, ['DELETE', 'unsubscribe']);
-  assert.equal(x.values.get('pushEnabled'), false);
+  assert.equal(x.store.device.pushEnabled, false);
 });
 test('rapid double toggle cannot create two subscriptions', async () => {
   const x = setup({ existing: false });
@@ -69,7 +71,7 @@ test('rapid double toggle cannot create two subscriptions', async () => {
 test('HTML login response is not accepted as successful registration', async () => {
   const x = setup({ existing: false }); x.setHTML();
   await assert.rejects(x.service.enablePush(), /synchronize/);
-  assert.equal(x.values.get('pushEnabled'), false);
+  assert.equal(x.store.device.pushEnabled, false);
 });
 test('registration failure rejects enable rather than waiting forever', async () => {
   const x = setup({ existing: false, registerError: true });

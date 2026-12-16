@@ -117,6 +117,23 @@ npx playwright install chromium
 npm run check
 ```
 
+For frontend work, run `npm ci`, `npm run check:types` and `npm run build`
+with Node 24. These commands work without Go. Keep
+`internal/model/emojis.json` available for the Vite build.
+
+New TypeScript modules use strict checking. Existing JavaScript can be
+imported during migration. Biome checks formatting and lint rules for
+TypeScript under `frontend/src` and `tests`. Run `npm run typecheck` or
+`npm run lint` separately to isolate failures.
+
+The [API wire types](frontend/src/lib/api-types.ts) describe the current
+JSON responses. The Go test `TestFrontendContract` compares REST handlers
+and selected SSE frames to [shared examples](tests/fixtures/api-contract.json).
+TypeScript checks those same examples in `tests/api-contract.ts`. Review
+changes to the examples alongside the Go response and TypeScript types.
+Empty local timelines currently return JSON `null`. Message flags are
+numeric, while reaction flags are boolean.
+
 To check only backend module preloading and the Linux AMD64/ARM64 builds:
 
 ```sh

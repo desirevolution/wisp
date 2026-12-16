@@ -83,7 +83,7 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request, id string) {
 	// One overall budget for gap heal plus refill: each round-trip waits up to
 	// 15 s, and unbounded healing could hang a single request for minutes.
 	fetchBudget := time.Now().Add(60 * time.Second)
-	if before != nil && r.URL.Query().Get("localOnly") != "1" {
+	if before != nil && len(msgs) == 0 && r.URL.Query().Get("localOnly") != "1" {
 		if gap, gapErr := s.st.LargestHistoryGap(id, gapHealThreshold); gapErr != nil {
 			log.Printf("[history-gap-fill] detect failed chat=%s: %v\n", id, gapErr)
 		} else if gap != nil {
@@ -129,20 +129,39 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request, id string) {
 	// A WhatsApp history page may contain non-visible protocol/control messages.
 	// A partial Wisp page therefore does not mean history ended. Refill until the
 	// browser has a full visible page or WhatsApp explicitly marks history exhausted.
-	if before != nil && r.URL.Query().Get("localOnly") != "1" {
-		for attempt := 1; len(msgs) < limit && !s.st.HistoryExhausted(id) && attempt <= 3 && time.Now().Before(fetchBudget); attempt++ {
+	if before != nil && len(msgs) == 0 && r.URL.Query().Get("localOnly") != "1" {
+		for attempt := 1; len(msgs) == 0 && !s.st.HistoryExhausted(id) && attempt <= 3 && time.Now().Before(fetchBudget); attempt++ {
 			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 			err := s.wa.FetchOlder(ctx, id, beforeID, *before, limit)
 			cancel()
 			if err != nil {
-				log.Printf("[history] fetch older failed chat=%s: %v\n", id, err)
-				break
+				if r.Context().Err() != nil {
+					return
+				}
+				msgs, e = s.st.Messages(id, limit, before, beforeID)
+				if e != nil {
+					jsonOut(w, 500, map[string]string{"error": e.Error()})
+					return
+				}
+				if len(msgs) > 0 || s.st.HistoryExhausted(id) {
+					break
+				}
+				historyFailure(w, err)
+				return
 			}
 			msgs, e = s.st.Messages(id, limit, before, beforeID)
 			if e != nil {
 				jsonOut(w, 500, map[string]string{"error": e.Error()})
 				return
 			}
+		}
+		if len(msgs) == 0 && !s.st.HistoryExhausted(id) {
+			var cause error
+			if !time.Now().Before(fetchBudget) {
+				cause = context.DeadlineExceeded
+			}
+			historyFailure(w, cause)
+			return
 		}
 	}
 	s.enrichTimeline(r, msgs)
@@ -163,4 +182,12 @@ func (s *Server) enrichTimeline(r *http.Request, rows []map[string]any) {
 	s.wa.ResolveMediaDimensions(r.Context(), rows)
 	s.wa.ResolveMentionRows(r.Context(), rows, "chat_id", "body", "id")
 	s.wa.ResolveLocationRows(r.Context(), rows)
+}
+
+func historyFailure(w http.ResponseWriter, err error) {
+	code := http.StatusServiceUnavailable
+	if errors.Is(err, context.DeadlineExceeded) {
+		code = http.StatusGatewayTimeout
+	}
+	jsonOut(w, code, map[string]string{"error": "History temporarily unavailable. Retry."})
 }

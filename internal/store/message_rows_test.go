@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"testing"
 
 	"wisp/internal/model"
@@ -41,5 +43,34 @@ func TestSearchContextLimitsMessagesToSelectedChat(t *testing.T) {
 	rows := result["messages"].([]map[string]any)
 	if len(rows) != 1 || rows[0]["id"] != "second" || len(result["chats"].([]map[string]any)) != 0 {
 		t.Fatalf("unexpected scoped search result: %#v", result)
+	}
+}
+
+func TestMessageOrderAcrossCursor(t *testing.T) {
+	data, err := os.ReadFile("testdata/message-order.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	if err := json.Unmarshal(data, &ids); err != nil {
+		t.Fatal(err)
+	}
+	s := contextStore(t)
+	ts := int64(100)
+	for _, id := range ids {
+		if _, err := s.Save(model.Message{ID: id, WhatsAppID: id, ChatID: "chat", Timestamp: ts}, "Chat", "private"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, id := range ids {
+		rows, err := s.Messages("chat", 10, &ts, id)
+		if err != nil || len(rows) != i {
+			t.Fatalf("before %q got %d rows: %v", id, len(rows), err)
+		}
+		for j, row := range rows {
+			if row["id"] != ids[j] {
+				t.Fatalf("before %q at %d got %v, want %q", id, j, row["id"], ids[j])
+			}
+		}
 	}
 }

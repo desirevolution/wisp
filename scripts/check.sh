@@ -3,6 +3,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 node scripts/check-version.mjs
+npm run check:types
 npm test
 npm run test:dom
 npm run build

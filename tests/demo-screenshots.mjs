@@ -22,7 +22,7 @@ const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://demo');
   const json=(value,status=200)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(value))};
   if(req.method!=='GET')return json({error:'Demo is read-only'},405);
-  if(url.pathname==='/api/status')return json({whatsapp:{state:'connected',account:'Demo account'},send:{enabled:true}});
+  if(url.pathname==='/api/status')return json({whatsapp:{state:'connected',account:'a'.repeat(64)},send:{enabled:true}});
   if(url.pathname==='/api/config')return json({sendEnabled:true,mirrorOnly:false,followNewMessages:false});
   if(url.pathname==='/api/chats')return json(DEMO_CHATS);
   const parts=decodeURIComponent(url.pathname).split('/');

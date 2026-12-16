@@ -1,5 +1,5 @@
 import { LitElement, html } from 'lit';
-import { apiJson } from '../lib/api.js';
+import { apiJson } from '../lib/api.ts';
 import { dateFmt, fmt } from '../lib/utils.js';
 
 export class WispChatSearch extends LitElement {

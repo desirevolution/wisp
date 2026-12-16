@@ -1,12 +1,13 @@
+import { ViewRequest } from '../lib/view-request.ts';
 import { LitElement, html } from 'lit';
 import { icon } from '../lib/icons.js';
-import { apiJson } from '../lib/api.js';
+import { apiJson } from '../lib/api.ts';
 import { chatMuted } from '../core/chat-state.js';
 
 // A normal sidebar/page view: no modal, backdrop or focus trap.
 export class WispChatPicker extends LitElement {
  static properties = { opened:{state:true}, blocked:{type:Boolean}, query:{state:true}, options:{state:true}, loading:{state:true}, error:{state:true}, busy:{state:true}, chatStates:{attribute:false} };
- constructor(){super();this.opened=false;this.blocked=false;this.query='';this.options=[];this.loading=false;this.error='';this.busy=false;this.chatStates=new Map();this._request=0;this._session=0}
+ constructor(){super();this.opened=false;this.blocked=false;this.query='';this.options=[];this.loading=false;this.error='';this.busy=false;this.chatStates=new Map();this._request=new ViewRequest();this._session=0}
  createRenderRoot(){return this}
  emit(name,detail){this.dispatchEvent(new CustomEvent(name,{detail,bubbles:true,composed:true}))}
  async open(){
@@ -17,13 +18,13 @@ export class WispChatPicker extends LitElement {
   const focus=window.matchMedia('(min-width:701px)').matches?'input':'.picker-back';
   this.querySelector(focus)?.focus({preventScroll:true});
  }
- hide(){if(!this.opened)return;this.opened=false;++this._request;++this._session}
- disconnectedCallback(){++this._request;++this._session;super.disconnectedCallback()}
+ hide(){if(!this.opened)return;this.opened=false;this._request.cancel();++this._session}
+ disconnectedCallback(){this._request.cancel();++this._session;super.disconnectedCallback()}
  async load(){
-  const request=++this._request;this.loading=true;this.error='';
-  try{const options=await apiJson('/api/chat-options?q=');if(request===this._request)this.options=Array.isArray(options)?options:[]}
-  catch(e){if(request===this._request)this.error=e.message||'Could not load chats and contacts.'}
-  finally{if(request===this._request)this.loading=false}
+  const signal=this._request.start();this.loading=true;this.error='';
+  try{const options=await apiJson('/api/chat-options?q=',{signal});if(!signal.aborted)this.options=Array.isArray(options)?options:[]}
+  catch(e){if(!signal.aborted)this.error=e.message||'Could not load chats and contacts.'}
+  finally{if(!signal.aborted)this.loading=false}
  }
  close(){if(!this.busy)this.emit('chat-picker-close')}
  get filtered(){
