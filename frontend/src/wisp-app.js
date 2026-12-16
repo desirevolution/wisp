@@ -160,9 +160,14 @@ function verifyAccount(status){
  return !leaving;
 }
 
+function applyConfig(config){
+ const previous=appStore.readMode;
+ appStore.applyConfig(config);
+ if(previous!==appStore.readMode)readTracker.reset();
+}
 async function saveConfig(patch){
   const config=await apiJson('/api/config',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(patch)});
-  appStore.applyConfig(config);
+  applyConfig(config);
   syncSettings();
 }
 async function loadChats({render=true}={}){
@@ -283,7 +288,7 @@ async function failChatPreparation(token,error){
   state.messageLoading=false;state.chatLoadError=error.message||'Could not load messages.';
   renderShell({refreshMessages:false});
 }
-async function selectChat(id,{restore=false}={}){readTracker.reset(id);if(route.imageViewer)dismissImageViewer();viewHistory?.openChat(id,{preserveImage:restore});imageScrollIntent=null;
+async function selectChat(id,{restore=false}={}){if(route.imageViewer)dismissImageViewer();viewHistory?.openChat(id,{preserveImage:restore});imageScrollIntent=null;
   if(id===route.selectedChatId&&route.view==='chat'){
     if(state.chatPreparing&&!state.chatLoadError)return;
     if(!state.chatPreparing&&!unreadCount(chatStore.chatStates.get(id))){app.classList.add('open');markVisibleChatRead();renderChatList();renderConversationHeader();focusComposer();return}
@@ -691,7 +696,7 @@ const synchronize=createSync(async()=>{
  for(const p of status.chat_states??[])applyChatState(p);
  const [config,chats]=await Promise.all([apiJson('/api/config',{retry:false}),apiJson('/api/chats',{retry:false})]);
  if(leaving||epoch!==connectionEpoch)return;
- if(version===liveVersion){appStore.applyConfig(config);chatStore.replace(chats)}
+ if(version===liveVersion){applyConfig(config);chatStore.replace(chats)}
  else {void synchronize().catch(()=>{})}
  scheduleMuteRefresh();renderShell({refreshMessages:false});
  if(started){
@@ -723,6 +728,7 @@ window.addEventListener('pageshow',e=>{if(e.persisted)resume()});
 const handlers={
 'error':()=>{if(!liveInterrupted){connectionEpoch++;liveInterrupted=true;stopSending();renderShell({refreshMessages:false})}},
 'open':()=>{liveInterrupted=false;if(started)resume()},
+'read-reset':next=>readTracker.reset(next.chat_id),
 'unread':next=>{applyChatState(next);markVisibleChatRead()},
 'chat-state':next=>{applyChatState(next);scheduleChatListRefresh()},
 'edit':data=>{liveVersion++;updateEditView(data).catch(console.error)},
@@ -737,7 +743,7 @@ const handlers={
  appStore.connection=next;renderShell()
 },
 'config':x=>{liveVersion++;const previous=appStore.mirrorOnly||!appStore.sendEnabled;
- appStore.applyConfig(x);
+ applyConfig(x);
  if(previous!==(appStore.mirrorOnly||!appStore.sendEnabled))renderShell();else syncSettings()},
 'message':async m=>{
   if(!account||leaving)return;liveVersion++;

@@ -64,7 +64,8 @@ test('device sync acknowledges loaded own/history boundaries even with no local 
  await tracker.markVisible();assert.equal(calls.length,1,'no request loop on already-read state');
  state.messages.push({id:'new-own',timestamp:3,from_me:1});state.chats[0].last_message_id='new-own';
  await tracker.markVisible();assert.equal(calls.length,2);assert.equal(calls[1].last_message_id,'new-own');
- tracker.reset('c');await tracker.markVisible();assert.equal(calls.length,3,'explicit reopening repairs native unread state');
+ await tracker.markVisible();assert.equal(calls.length,2);
+ tracker.reset('c');await tracker.markVisible();assert.equal(calls.length,3,'remote unread invalidates the marker');
  state.readMode='wisp';await tracker.markVisible();assert.equal(calls.length,3);
 });
 test('device sync excludes unloaded latest rows and retries failed zero-unread synchronization',async()=>{

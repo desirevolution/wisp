@@ -169,8 +169,18 @@ func TestVisibleReadBoundaryRepairsHistoryAndOwnOnlyChats(t *testing.T) {
 	if len(jobs) != 1 {
 		t.Fatal("duplicate pending snapshot", jobs)
 	}
-	st.DeleteReadSyncJob(jobs[0].ID)
-	// Reopening can retry a native read marker that was later changed elsewhere.
+	if err := st.CompleteReadSync(jobs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.MarkChatReadThrough("c", 0, "mine"); err != nil {
+		t.Fatal(err)
+	}
+	if jobs, err := st.ReadSyncJobs(); err != nil || len(jobs) != 0 {
+		t.Fatal(jobs, err)
+	}
+	if err := st.ForgetReadSync("c"); err != nil {
+		t.Fatal(err)
+	}
 	st.MarkChatReadThrough("c", 0, "mine")
 	jobs, _ = st.ReadSyncJobs()
 	if len(jobs) != 1 {
@@ -244,4 +254,69 @@ func TestStaleDeviceBoundaryCannotQueueBehindNewerReadPosition(t *testing.T) {
 	if len(jobs) != 0 {
 		t.Fatal("stale read queued", jobs)
 	}
+}
+
+func TestConfirmedReadSurvivesRestartAndRespectsChanges(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sync.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if st != nil {
+			st.Close()
+		}
+	}()
+	mode := func(value string) {
+		t.Helper()
+		if err := st.SetReadMode(value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(id string, count int) int64 {
+		t.Helper()
+		if _, err := st.MarkChatReadThrough("c", 0, id); err != nil {
+			t.Fatal(err)
+		}
+		jobs, err := st.ReadSyncJobs()
+		if err != nil || len(jobs) != count {
+			t.Fatal(id, jobs, err)
+		}
+		if count == 0 {
+			return 0
+		}
+		return jobs[0].ID
+	}
+	complete := func(id int64) {
+		t.Helper()
+		if err := st.CompleteReadSync(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mode(ReadModeSelf)
+	for i, id := range []string{"a", "b"} {
+		if _, err := st.Save(model.Message{ID: id, WhatsAppID: id, ChatID: "c", Type: "chat", Timestamp: int64(i + 1), FromMe: 1}, "C", "private"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	complete(check("a", 1))
+	st.Close()
+	st, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mode(ReadModeSelf)
+	check("a", 0)
+	complete(check("b", 1))
+	check("b", 0)
+	mode(ReadModeReceipts)
+	canceled := check("b", 1)
+	mode(ReadModeLocal)
+	mode(ReadModeReceipts)
+	complete(canceled)
+	complete(check("b", 1))
+	if err := st.CancelReadSync(); err != nil {
+		t.Fatal(err)
+	}
+	check("b", 1)
 }

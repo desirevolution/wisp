@@ -44,13 +44,19 @@ try{
   await page.locator('[data-message-id="historical"]').waitFor();
   for(let i=0;i<100&&!readCalls.some(c=>c.chat==='history');i++)await new Promise(done=>setTimeout(done,10));
   assert.deepEqual(readCalls.find(c=>c.chat==='history'),{chat:'history',through_sequence:1,last_message_id:'historical'});
-  // Reopening explicitly requests the same boundary, rather than leaving a
-  // formerly broken native unread state stuck for the lifetime of the page.
+  // An unchanged revisit must not send another read POST.
   await open('own');
   await page.locator('[data-message-id="mine-next"]').waitFor();
+  await page.waitForTimeout(250);
+  assert.equal(readCalls.filter(c=>c.chat==='own').length,2);
+  await open('history');
+  await page.locator('[data-message-id="historical"]').waitFor();
+  emit('read-reset',{chat_id:'own'});
+  await page.waitForTimeout(100);
+  await open('own');
   for(let i=0;i<100&&readCalls.filter(c=>c.chat==='own').length<3;i++)await new Promise(done=>setTimeout(done,10));
   assert.equal(readCalls.filter(c=>c.chat==='own').length,3);
   await page.close();
  }
- assert.deepEqual(errors,[]);console.log('Visible read boundaries browser passed: desktop/mobile own-only chats, already-read history, later own messages and explicit reopen.');
+ assert.deepEqual(errors,[]);console.log('Visible read boundaries browser passed: desktop/mobile own-only chats, already-read history, later own messages unchanged reopen and remote unread reset.');
 }finally{await browser?.close();for(const s of streams)s.end();server.closeAllConnections();await new Promise(done=>server.close(done))}

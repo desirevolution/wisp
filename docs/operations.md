@@ -193,7 +193,7 @@ history and for own-only chats. The read request now carries the latest confirme
 loaded message ID, preserving whether that boundary was sent by you. Deleted
 message stubs can bound the chat update but do not receive sender read receipts.
 
-Container logs containing `[read-sync]` distinguish the steps:
+Normal container logs report failures and recovery. The two routine events below use Go slog debug level and are silent by default.
 
 - `event=read_acknowledged mode=devices ... explicit_boundary=true`: Wisp accepted
   the foreground chat's read snapshot, even when `through=0`.
@@ -204,8 +204,13 @@ Container logs containing `[read-sync]` distinguish the steps:
   or on the periodic worker tick.
 
 Requests for an unchanged boundary are suppressed during ordinary rendering.
-Explicitly reopening a chat can retry a completed boundary, without requiring a
-new incoming message. Updating the setting alone does not read background chats.
+Reopening an unchanged chat reuses the successful boundary. A browser reload
+may submit the same HTTP request again. SQLite suppresses another WhatsApp job
+for the same chat, mode, WhatsApp message ID and sequence. A new own message can
+advance the ID without changing the sequence. A remote unread action invalidates
+the marker and tells connected clients to forget the matching browser entry.
+Changing the mode or unlinking clears queued work and confirmed markers.
+Updating the setting alone does not read background chats.
 The `devices` mode sends only `read-self` receipts for incoming messages and a
 whole-chat app-state patch; it does not send normal sender-visible read receipts
 or change WhatsApp's account-wide privacy settings. Validate the native-client
@@ -244,7 +249,7 @@ Logs distinguish `recovery_queued`, `full_resync_started`, `full_resync_complete
 (or `recovery_complete` from WhatsMeow's completion event), `peer_recovery_started`,
 `peer_recovery_requested`, `recovery_complete` and `recovery_failed`.
 `recovery_complete ... primary_snapshot=true` confirms a snapshot from the primary.
-After recovery, ordinary `event=sent` logs should resume. These logs do not prove
+After recovery, check for recurring failures. Debug-level success logs do not prove
 that a particular native client's unread badge has already refreshed.
 
 Wisp does not disable MAC/hash verification or enable `SkipBrokenAppStatePatches`.

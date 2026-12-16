@@ -211,7 +211,7 @@ is shared by all Wisp clients; a `config` SSE event refreshes connected settings
 `last_message_id`, the latest confirmed loaded timeline boundary. The ID must
 belong to the chat and cannot reference a newer unread sequence than the supplied
 snapshot; invalid boundaries return 400 without changing read state. The boundary
-may be your own message. With an explicit boundary, device sync is queued even
+may be your own message. With a new explicit boundary, device sync is queued even
 when the Wisp unread count is already zero or history has no unread index. Without
 a boundary the legacy sequence-only behavior remains supported. New incoming
 receipts use the observed unread range and the most recent known incoming message
@@ -220,6 +220,10 @@ actual sender/FromMe metadata. Outgoing messages never get sender read receipts.
 The endpoint returns Wisp state immediately, without waiting for WhatsApp. A 200
 response acknowledges Wisp state, not successful WhatsApp delivery. Failed jobs
 are persisted for retry; changing modes cancels pending jobs from the old mode.
+Pending and confirmed explicit boundaries suppress duplicate sends across tabs
+and restarts. A remote mark-as-unread invalidates the stored confirmation and
+emits `read-reset` with `{"chat_id":"…"}`. This event clears only the local
+deduplication entry. It does not generate a read request by itself.
 Incoming own-device reads publish `unread` events and never queue receipts again.
 Closing a chat and loading the overview do not send WhatsApp read receipts.
 

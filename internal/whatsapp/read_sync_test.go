@@ -257,3 +257,31 @@ func TestRetryDoesNotLetNewerBoundaryOvertakeFailedChat(t *testing.T) {
 		t.Fatal(jobs)
 	}
 }
+
+func TestExplicitReadRevisitAndRemoteUnread(t *testing.T) {
+	s := mentionService(t)
+	f := &fakeReadTransport{}
+	s.readTransport = f
+	if err := s.SetReadMode(store.ReadModeSelf); err != nil {
+		t.Fatal(err)
+	}
+	chat := types.NewJID("123", types.DefaultUserServer)
+	if _, err := s.store.Save(model.Message{ID: "mine", WhatsAppID: "mine", ChatID: chat.String(), FromMe: 1, Type: "chat", Timestamp: 20}, "C", "private"); err != nil {
+		t.Fatal(err)
+	}
+	visit := func(want int) {
+		t.Helper()
+		if _, err := s.store.MarkChatReadThrough(chat.String(), 0, "mine"); err != nil {
+			t.Fatal(err)
+		}
+		s.flushReadSync(context.Background())
+		if len(f.patches) != want {
+			t.Fatalf("got %d patches, want %d", len(f.patches), want)
+		}
+	}
+	visit(1)
+	visit(1)
+	s.handle(&events.MarkChatAsRead{JID: chat, Timestamp: time.Now(), Action: &waSyncAction.MarkChatAsReadAction{Read: proto.Bool(false)}})
+	visit(2)
+	visit(2)
+}

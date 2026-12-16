@@ -237,6 +237,9 @@ func (s *Service) handle(raw any) {
 	case *events.Disconnected:
 		s.set(model.Status{State: "disconnected"})
 	case *events.LoggedOut:
+		if err := s.store.CancelReadSync(); err != nil {
+			log.Printf("[read-sync] event=cancel_failed error=%q", err)
+		}
 		x := fmt.Sprint(e.Reason)
 		code := "logged_out"
 		s.set(model.Status{State: "error", Error: &x, ErrorCode: &code})

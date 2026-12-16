@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"time"
 
 	"go.mau.fi/whatsmeow/appstate"
@@ -133,13 +134,14 @@ func (s *Service) flushReadSync(ctx context.Context) {
 		s.readBackoffMu.Lock()
 		delete(s.readBackoff, job.ID)
 		s.readBackoffMu.Unlock()
-		if err = s.store.DeleteReadSyncJob(job.ID); err != nil {
+		if !sent {
+			continue
+		}
+		if err = s.store.CompleteReadSync(job.ID); err != nil {
 			log.Printf("[read-sync] event=ack_failed job=%d error=%q", job.ID, err)
 			return
 		}
-		if sent {
-			log.Printf("[read-sync] event=sent job=%d mode=%s messages=%d", job.ID, job.Mode, len(job.Messages))
-		}
+		slog.Debug("[read-sync]", "event", "sent", "job", job.ID, "mode", job.Mode, "messages", len(job.Messages))
 	}
 }
 
@@ -264,7 +266,16 @@ func (s *Service) onReadReceipt(e *events.Receipt) {
 	s.publishRemoteRead(chat, e.MessageIDs, 0, 0)
 }
 func (s *Service) onChatRead(e *events.MarkChatAsRead) {
-	if e == nil || s.store.ReadMode() == store.ReadModeLocal || !e.Action.GetRead() {
+	if e == nil || s.store.ReadMode() == store.ReadModeLocal || e.Action == nil || e.Action.Read == nil {
+		return
+	}
+	if !e.Action.GetRead() {
+		chat := s.store.ResolveChat(s.canonicalJID(context.Background(), e.JID).ToNonAD().String())
+		if err := s.store.ForgetReadSync(chat); err != nil {
+			log.Printf("[read-sync] event=reset_failed error=%q", err)
+			return
+		}
+		s.bus.Publish(buspkg.Event{Type: "read-reset", Data: map[string]string{"chat_id": chat}})
 		return
 	}
 	messageRange := e.Action.GetMessageRange()

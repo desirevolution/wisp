@@ -59,7 +59,7 @@ export function createReadTracker({getState,canRead,apiJson,onState,onRead=()=>{
     finally{pending.delete(id)}
     if(succeeded||(getState().chatStates.get(id)?.unread_sequence||0)>through)void markVisible();
   }
-  return {markVisible,reset:id=>synced.delete(id)};
+  return {markVisible,reset:id=>id===undefined?synced.clear():synced.delete(id)};
 }
 
 export async function closeReadNotifications(chatId,messageIds){

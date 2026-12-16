@@ -81,8 +81,15 @@ func queueReadSync(tx *sql.Tx, chat string, after, through int64, lastID string)
 		return nil
 	}
 	if lastID != "" {
-		// Deduplicate only pending work. Explicitly reopening an already-sent chat
-		// may repair its native unread state without replaying on every render.
+		// Own messages can change the boundary without advancing the unread sequence.
+		var confirmed int
+		err = tx.QueryRow("SELECT 1 FROM read_sync_confirmed WHERE chat_id=? AND mode=? AND message_id=? AND through_sequence=?", chat, mode, boundary.ID, through).Scan(&confirmed)
+		if err == nil {
+			return nil
+		}
+		if err != sql.ErrNoRows {
+			return err
+		}
 		var found int
 		err = tx.QueryRow(`SELECT 1 FROM read_sync_jobs WHERE chat_id=? AND mode=? AND json_extract(payload,'$[#-1].boundary')=1 AND json_extract(payload,'$[#-1].id')=? AND COALESCE(json_extract(payload,'$[#-1].through'),0)=? LIMIT 1`, chat, mode, boundary.ID, through).Scan(&found)
 		if err == nil {
@@ -184,12 +191,48 @@ func (s *Store) ReadSyncJobs() ([]ReadSyncJob, error) {
 	return jobs, rows.Err()
 }
 func (s *Store) CancelReadSync() error {
-	_, err := s.DB.Exec(`DELETE FROM read_sync_jobs`)
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = clearReadSync(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func clearReadSync(tx *sql.Tx) error {
+	if _, err := tx.Exec("DELETE FROM read_sync_jobs"); err != nil {
+		return err
+	}
+	_, err := tx.Exec("DELETE FROM read_sync_confirmed")
 	return err
 }
-func (s *Store) DeleteReadSyncJob(id int64) error {
-	_, err := s.DB.Exec(`DELETE FROM read_sync_jobs WHERE id=?`, id)
+
+func (s *Store) ForgetReadSync(chat string) error {
+	_, err := s.DB.Exec("DELETE FROM read_sync_confirmed WHERE chat_id=?", s.ResolveChat(chat))
 	return err
+}
+
+// Confirm only a job still in the queue. A concurrent cancellation must never
+// restore an old account's marker. Legacy jobs have no explicit boundary.
+func (s *Store) CompleteReadSync(id int64) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`INSERT INTO read_sync_confirmed(chat_id,mode,message_id,through_sequence)
+ SELECT chat_id,mode,json_extract(payload,'$[#-1].id'),COALESCE(json_extract(payload,'$[#-1].through'),0)
+ FROM read_sync_jobs WHERE id=? AND json_extract(payload,'$[#-1].boundary')=1
+ ON CONFLICT(chat_id) DO UPDATE SET mode=excluded.mode,message_id=excluded.message_id,through_sequence=excluded.through_sequence`, id)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DELETE FROM read_sync_jobs WHERE id=?", id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Changing a privacy mode cancels queued work from the previous mode. Enabling
@@ -211,7 +254,7 @@ func (s *Store) SetReadMode(mode string) error {
 	if old == mode {
 		return nil
 	}
-	if _, err = tx.Exec(`DELETE FROM read_sync_jobs`); err != nil {
+	if err = clearReadSync(tx); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(`INSERT INTO app_config(key,value,updated_at) VALUES('readMode',?,unixepoch()) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`, mode); err != nil {

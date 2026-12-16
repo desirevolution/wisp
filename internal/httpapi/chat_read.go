@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 	"wisp/internal/events"
 	"wisp/internal/store"
@@ -40,8 +40,8 @@ func (s *Server) markChatRead(w http.ResponseWriter, r *http.Request, id string)
 		return
 	}
 	s.bus.Publish(events.Event{Type: "unread", Data: p})
-	if mode := s.st.ReadMode(); mode != store.ReadModeLocal {
-		log.Printf("[read-sync] event=read_acknowledged mode=%s through=%d explicit_boundary=%t", mode, *in.Through, in.LastID != "")
+	if slog.Default().Enabled(r.Context(), slog.LevelDebug) {
+		slog.Debug("[read-sync]", "event", "read_acknowledged", "mode", s.st.ReadMode(), "through", *in.Through, "explicit_boundary", in.LastID != "")
 	}
 	s.wa.WakeReadSync()
 	jsonOut(w, 200, p)

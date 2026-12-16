@@ -159,5 +159,6 @@ export interface ServerEvents {
   update: UpdateState;
   'chat-state': ChatState;
   unread: ChatState;
+  'read-reset': { chat_id: string };
   config: Config;
 }

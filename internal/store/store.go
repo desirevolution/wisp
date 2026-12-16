@@ -89,6 +89,10 @@ CREATE TABLE IF NOT EXISTS media_payload(message_id TEXT PRIMARY KEY,payload BLO
 CREATE TABLE IF NOT EXISTS app_config(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS unread_messages(message_id TEXT PRIMARY KEY,chat_id TEXT NOT NULL,sequence INTEGER NOT NULL,FOREIGN KEY(message_id) REFERENCES messages(id) ON DELETE CASCADE);
 CREATE INDEX IF NOT EXISTS idx_unread_messages_chat_sequence ON unread_messages(chat_id,sequence);
+CREATE TABLE IF NOT EXISTS read_sync_confirmed(
+ chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+ mode TEXT NOT NULL, message_id TEXT NOT NULL, through_sequence INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS read_sync_jobs(id INTEGER PRIMARY KEY AUTOINCREMENT,chat_id TEXT NOT NULL,mode TEXT NOT NULL,payload TEXT NOT NULL,FOREIGN KEY(chat_id) REFERENCES chats(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS push_subscriptions(endpoint TEXT PRIMARY KEY,subscription_json TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
 `)
