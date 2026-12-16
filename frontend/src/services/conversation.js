@@ -1,12 +1,7 @@
 import {sessionOutbox} from './outbox.js';
-import { mergeKnownReactions } from '../core/reactions.js';
-export function createConversation({ app, store, apiJson, onRetryMedia, onReply, onReaction, onQuote }) {
+export function createConversation({ app, state, messages, route, appStore, chatStore, apiJson, chatSignal = () => undefined, onRetryMedia, onReply, onReaction, onQuote }) {
   let initialScrollTimer = null;
   let initialScrollObserver = null;
-  const state = new Proxy({}, {
-    get: (_, key) => store.get(key),
-    set: (_, key, value) => { store.set(key, value); return true; },
-  });
   const $ = selector => app.querySelector(selector);
 
   function clearInitialTimer() {
@@ -18,7 +13,7 @@ export function createConversation({ app, store, apiJson, onRetryMedia, onReply,
 
   function resetForChat() {
     clearInitialTimer();
-    store.update({ messages: [], hasOlder: false, loadingOlder: false, olderLoadError: false, messageLoading: false, newWhileReading: 0, scrollMode: 'initial' });
+    Object.assign(state, { loadingOlder: false, olderLoadError: false, messageLoading: false, newWhileReading: 0, scrollMode: 'initial' });
   }
 
   function ensureMessageList() {
@@ -66,17 +61,16 @@ export function createConversation({ app, store, apiJson, onRetryMedia, onReply,
   async function renderMessages({ loading = state.messageLoading } = {}) {
     const el = ensureMessageList();
     if (!el) return null;
-    el.chatId=state.selectedChatId;
-    el.messages = sessionOutbox.merge(state.selectedChatId,state.messages);
-    el.sendEnabled = state.sendEnabled && !state.mirrorOnly && state.connection.state === 'connected';
+    el.chatId=route.selectedChatId;
+    el.messages = sessionOutbox.merge(route.selectedChatId,state.messages);
+    el.sendEnabled = appStore.sendEnabled && !appStore.mirrorOnly && appStore.connection.state === 'connected';
     el.pendingReactions = state.pendingReactions;
-    el.hasOlder = state.hasOlder;
+    el.hasOlder = messages.get(route.selectedChatId)?.hasOlder;
     el.loading = loading;
     el.loadingOlder = state.loadingOlder;
     el.olderError = state.olderLoadError;
-    el.hasSelection = Boolean(state.selectedChatId);
-    el.isGroup = state.chats.find(chat => chat.id === state.selectedChatId)?.type === 'group';
-    el.requestUpdate();
+    el.hasSelection = Boolean(route.selectedChatId);
+    el.isGroup = chatStore.chats.find(chat => chat.id === route.selectedChatId)?.type === 'group';
     await el.updateComplete;
     if(!state.chatPreparing)wireInitialMediaScroll(el);
     updateNewButton();
@@ -111,42 +105,40 @@ export function createConversation({ app, store, apiJson, onRetryMedia, onReply,
   }
 
   async function loadOlder() {
-    if (state.chatPreparing || !state.selectedChatId || state.loadingOlder || !state.hasOlder || !state.messages.length) return;
-    const chatId = state.selectedChatId;
+    if (state.chatPreparing || !route.selectedChatId || state.loadingOlder || !messages.get(route.selectedChatId)?.hasOlder || !state.messages.length) return;
+    const chatId = route.selectedChatId;
+    const signal = chatSignal();
     state.loadingOlder = true;
     state.olderLoadError = false;
     state.scrollMode = 'prepend';
     await renderMessages();
+    if (signal?.aborted) return;
     const el = $('#messages');
     const anchor = captureScrollAnchor(el);
     const oldHeight = el?.scrollHeight || 0;
     const oldTop = el?.scrollTop || 0;
     const first = state.messages[0];
     try {
-      const url = `/api/chats/${encodeURIComponent(state.selectedChatId)}/messages?limit=50&beforeTs=${encodeURIComponent(first.timestamp)}&beforeId=${encodeURIComponent(first.id)}`;
-      const older = await apiJson(url);
-      if (chatId !== state.selectedChatId) return;
-      const known = new Set(state.messages.map(message => message.id));
-      const fresh = mergeKnownReactions(older,state.reactionStates).filter(message => !known.has(message.id));
-      state.messages = [...fresh, ...state.messages];
-      state.messageCache.set(state.selectedChatId,{messages:[...state.messages],hasOlder:older.length>0,at:Date.now()});
-      // A short local page does not prove end-of-history: WhatsApp pages can
-      // contain filtered protocol messages, and the backend may still have a
-      // valid on-demand cursor. Keep paging until the backend explicitly
-      // returns an empty page.
-      state.hasOlder = older.length > 0;
+      const url = `/api/chats/${encodeURIComponent(route.selectedChatId)}/messages?limit=50&beforeTs=${encodeURIComponent(first.timestamp)}&beforeId=${encodeURIComponent(first.id)}`;
+      const older = (await apiJson(url, { signal })) ?? [];
+      if (signal?.aborted || chatId !== route.selectedChatId) return;
+      const timeline=messages.get(chatId);
+      if(!timeline)return;
+      timeline.hasOlder=older.length>0;
+      messages.merge(chatId,older);
       await renderMessages();
+      if (signal?.aborted) return;
       const next = $('#messages');
       if (next && state.scrollMode === 'prepend') {
         if (anchor) restoreScrollAnchor(anchor, next);
         else next.scrollTop = oldTop + (next.scrollHeight - oldHeight);
       }
     } catch (error) {
-      if (chatId !== state.selectedChatId) return;
+      if (signal?.aborted || chatId !== route.selectedChatId) return;
       state.olderLoadError = true;
       throw error;
     } finally {
-      if (chatId !== state.selectedChatId) return;
+      if (signal?.aborted || chatId !== route.selectedChatId) return;
       if(state.scrollMode==='prepend')state.scrollMode = 'idle';
       state.loadingOlder = false;
       await renderMessages();
@@ -214,9 +206,9 @@ export function createConversation({ app, store, apiJson, onRetryMedia, onReply,
     if (!el) return;
     if (initial) state.scrollMode = 'initial';
     else if (state.scrollMode !== 'initial') state.scrollMode = 'follow';
-    const chatId=state.selectedChatId;
+    const chatId=route.selectedChatId;
     const go = () => {
-      if (chatId!==state.selectedChatId || !['initial','follow'].includes(state.scrollMode) || state.connection.state!=='connected') return;
+      if (chatId!==route.selectedChatId || !['initial','follow'].includes(state.scrollMode) || appStore.connection.state!=='connected') return;
       setScrollTop(el, el.scrollHeight);
       state.newWhileReading = 0;
       updateNewButton();
@@ -225,10 +217,10 @@ export function createConversation({ app, store, apiJson, onRetryMedia, onReply,
     // only account for layout settling and must still belong to this chat.
     go();
     requestAnimationFrame(() => {
-      if(chatId!==state.selectedChatId)return;
+      if(chatId!==route.selectedChatId)return;
       go();
       requestAnimationFrame(() => {
-        if(chatId!==state.selectedChatId)return;
+        if(chatId!==route.selectedChatId)return;
         go();
         wireInitialMediaScroll(el);
         if (!initial && state.scrollMode === 'follow') state.scrollMode = 'idle';
@@ -239,7 +231,7 @@ export function createConversation({ app, store, apiJson, onRetryMedia, onReply,
   function updateNewButton() {
     const button = $('#newMessages');
     if (!button) return;
-    button.hidden = Boolean(state.imageViewer) || state.chatPreparing || !state.selectedChatId || state.view !== 'chat' || isNearBottom();
+    button.hidden = Boolean(route.imageViewer) || state.chatPreparing || !route.selectedChatId || route.view !== 'chat' || isNearBottom();
     button.setAttribute('aria-label','Scroll to latest message');
     button.title = 'Scroll to latest message';
     button.style.bottom = `${($('#composer')?.offsetHeight || 0) + 20}px`;
@@ -247,11 +239,11 @@ export function createConversation({ app, store, apiJson, onRetryMedia, onReply,
   }
 
   async function highlightMessage(messageId) {
-    const chatId=state.selectedChatId;
+    const chatId=route.selectedChatId;
     clearInitialTimer();
     state.scrollMode = 'idle';
     await renderMessages();
-    if(state.selectedChatId!==chatId)return;
+    if(route.selectedChatId!==chatId)return;
     const selector = `[data-message-id="${CSS.escape(messageId)}"]`;
     const message = $(selector);
     message?.scrollIntoView({ block: 'center' });

@@ -22,3 +22,7 @@ test('a switched chat discards a late opening response and stops paging',async()
  const result=await loadUnreadOpening({chatId:'c',targetId:'m3',isCurrent:()=>current,apiJson:async url=>{current=false;return url.endsWith('/context')?[]:messages.slice(-50)}});
  assert.equal(result,null);
 });
+test('empty Go timeline pages are nullable during unread opening',async()=>{
+ const result=await loadUnreadOpening({chatId:'c',targetId:'missing',apiJson:async()=>null,isCurrent:()=>true});
+ assert.deepEqual(result,{messages:[],targetId:null});
+});

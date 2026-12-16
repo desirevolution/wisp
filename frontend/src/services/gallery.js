@@ -1,10 +1,7 @@
-export function createGallery({ app, store, apiJson, openMessage, onViewChange = () => {}, onOpen = () => {} }) {
-  const state = new Proxy({}, {
-    get: (_, key) => store.get(key),
-    set: (_, key, value) => { store.set(key, value); return true; },
-  });
+import { ViewRequest } from '../lib/view-request.ts';
+export function createGallery({ app, route, apiJson, openMessage, onViewChange = () => {}, onOpen = () => {} }) {
   const $ = selector => app.querySelector(selector);
-  let requestToken = 0;
+  const requests = new ViewRequest();
 
   function ensureGallery() { const el=$('#gallery'); wire(el); return el; }
 
@@ -13,14 +10,14 @@ export function createGallery({ app, store, apiJson, openMessage, onViewChange =
     el.dataset.wired = 'true';
     el.addEventListener('gallery-kind', event => open(event.detail.kind));
     el.addEventListener('gallery-jump', event => {
-      if (state.selectedChatId) openMessage(state.selectedChatId, event.detail.messageId);
+      if (route.selectedChatId) openMessage(route.selectedChatId, event.detail.messageId);
     });
   }
 
   async function render({ loading = false, rows = [], error = '' } = {}) {
     const el = ensureGallery();
     if (!el) return null;
-    el.kind = state.galleryKind;
+    el.kind = route.galleryKind;
     el.rows = rows;
     el.loading = loading;
     el.error = error;
@@ -29,35 +26,36 @@ export function createGallery({ app, store, apiJson, openMessage, onViewChange =
     return el;
   }
 
-  async function open(kind = state.galleryKind || 'media', { history = true } = {}) {
-    if (!state.selectedChatId) return;
-    const changed=state.view!=='gallery';
-    state.view = 'gallery';
-    state.galleryKind = kind;
+  async function open(kind = route.galleryKind || 'media', { history = true } = {}) {
+    if (!route.selectedChatId) return;
+    const changed=route.view!=='gallery';
+    route.view = 'gallery';
+    route.galleryKind = kind;
     if(history)onOpen(kind);
     if(changed)onViewChange();
-    const token = ++requestToken;
+    const signal = requests.start();
+    const chatId = route.selectedChatId;
     await render({ loading: true });
-    const chatId = state.selectedChatId;
+    if (signal.aborted) return;
     const url = kind === 'links'
       ? `/api/chats/${encodeURIComponent(chatId)}/links?limit=100`
       : `/api/chats/${encodeURIComponent(chatId)}/media?kind=${encodeURIComponent(kind)}&limit=100`;
     try {
-      const rows = await apiJson(url);
-      if (token !== requestToken || state.selectedChatId !== chatId || state.view !== 'gallery' || state.galleryKind !== kind) return;
+      const rows = await apiJson(url, { signal });
+      if (signal.aborted || route.selectedChatId !== chatId || route.view !== 'gallery' || route.galleryKind !== kind) return;
       await render({ rows });
     } catch (error) {
-      if (token !== requestToken || state.view !== 'gallery') return;
+      if (signal.aborted || route.view !== 'gallery') return;
       console.error('Gallery load failed', error);
       await render({ error: 'Could not load gallery.' });
     }
   }
 
   function refresh() {
-    if (state.view === 'gallery' && state.selectedChatId) return open(state.galleryKind);
+    if (route.view === 'gallery' && route.selectedChatId) return open(route.galleryKind);
   }
 
-  function cancel() { requestToken++; }
+  function cancel() { requests.cancel(); }
 
   return { open, refresh, render, wire, cancel };
 }

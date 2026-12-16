@@ -45,3 +45,12 @@ an already stored outgoing message in that chat is returned without resending.
 Mismatched chat, text, type or reply is rejected. The same ID is also passed to
 WhatsApp if the previous result is uncertain. Once WhatsApp acknowledges a send,
 a local persistence failure is not reported as a retryable provider failure.
+
+## R2 P5 account changes
+
+IndexedDB and local storage use separate names per verified account. Previous
+unscoped records stay untouched and are excluded from automatic restoration.
+On unlink, the app cancels browser requests and resets the document. An
+already submitted message may still be accepted by WhatsApp. Check the
+conversation before retrying. This feature does not partition server history.
+Continue using a dedicated Wisp installation and database for each account.

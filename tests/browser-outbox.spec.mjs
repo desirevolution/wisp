@@ -3,14 +3,14 @@ import {readFile} from 'node:fs/promises';
 import {resolve,extname} from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.WISP_PLAYWRIGHT_MODULE||'playwright');
-let imageGate=null;
+let imageGate=null,account='a'.repeat(64);
 const root=resolve('public'),chat='outbox@g.us',other='other@g.us',rows=new Map(),attempts=[];let gate=null,fail=false;
 const waitAttempts=async count=>{const deadline=Date.now()+10000;while(attempts.length<count){assert.ok(Date.now()<deadline,'Send request did not arrive');await new Promise(done=>setTimeout(done,5))}};
 const initial=id=>[{id:'original-'+id,chat_id:id,body:'Original message',sender_name:'Bea',type:'chat',timestamp:1790760000,from_me:0,reactions:[]}];
 const messages=id=>[...initial(id),...[...rows.values()].filter(m=>m.chat_id===id)];
 const server=createServer(async(req,res)=>{
  const u=new URL(req.url,'http://fixture'),json=(data,status=200)=>{if(res.destroyed)return;res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(data))};
- if(u.pathname==='/api/status')return json({whatsapp:{state:'connected'},send:{enabled:true}});
+ if(u.pathname==='/api/status')return json({whatsapp:{state:'connected',account},send:{enabled:true}});
  if(u.pathname==='/api/config')return json({sendEnabled:true,mirrorOnly:false});
  if(u.pathname==='/api/chats')return json([{id:chat,name:'Outbox',type:'group'},{id:other,name:'Other',type:'group'}]);
  if(u.pathname.startsWith('/api/media/')){if(imageGate)await imageGate;res.writeHead(200,{'content-type':'image/png'});res.end(await readFile('tests/fixtures/pixel.png'));return}
@@ -19,7 +19,7 @@ const server=createServer(async(req,res)=>{
   if(parts[4]==='send'||parts[4]==='send-image'){
    let raw='';for await(const chunk of req)raw+=chunk;
    const client=req.headers['x-wisp-message-id'],isImage=parts[4]==='send-image',payload=isImage?{text:raw.match(/name="caption"\r\n\r\n([^]*?)\r\n--/)?.[1]||'',reply_to:raw.match(/name="reply_to"\r\n\r\n([^]*?)\r\n--/)?.[1]||''}:JSON.parse(raw);
-   attempts.push({client,chat:id,text:payload.text,image:isImage});
+   attempts.push({account:req.headers['x-wisp-account'],client,chat:id,text:payload.text,image:isImage});
    if(fail)return json({error:'Provider unavailable'},502);
    const outgoing={id:client,chat_id:id,from_me:1,type:isImage?'image':'chat',body:payload.text,timestamp:Math.floor(Date.now()/1000),has_media:isImage?1:0,media_id:isImage?client:null,media_status:isImage?'ready':null,media_width:1,media_height:1,reply:payload.reply_to?{message_id:payload.reply_to,sender_name:'Bea',body:'Original message',type:'chat'}:null,reactions:[]};
    if(!isImage&&!rows.has(client))rows.set(client,outgoing);
@@ -72,6 +72,33 @@ try{
   let releaseImage;imageGate=new Promise(done=>releaseImage=done);gate=null;release();await page.getByRole('button',{name:'Retry send',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('.outbox-status'));
   assert.ok(await page.locator(`[data-message-id="${imageId}"] .outbox-image-preview`).isVisible(),'Local preview stays visible while the server image downloads');imageGate=null;releaseImage();await page.locator(`[data-message-id="${imageId}"] .inline-image.media-loaded`).waitFor();
   assert.equal(attempts.at(-1).client,imageId);assert.equal(await page.locator(`[data-message-id="${imageId}"]`).count(),1);assert.equal(await page.locator('#composerInput').inputValue(),'Draft during photo upload');
+  if(width===1200){
+   fail=true;
+   await page.locator('#composerInput').fill('Private failed message');
+   await page.locator('#sendBtn').click();
+   await page.getByRole('button',{name:'Retry send',exact:true}).waitFor();
+   await page.locator('#composerInput').fill('Private draft');
+   const count=attempts.length;
+   assert.ok(attempts.every(a=>a.account===account));
+   const change=async next=>{
+    account=next;
+    const nav=page.waitForEvent('load');
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await nav;
+    await page.locator(`#chatList [data-id="${chat}"]`).click();
+    await page.locator('#composerInput').waitFor();
+   };
+   await page.evaluate(()=>localStorage.setItem('wisp.drafts.v1','{"legacy":{"text":"untouched"}}'));
+   await change('b'.repeat(64));
+   assert.equal(await page.locator('#composerInput').inputValue(),'');
+   assert.equal(await page.locator('.outbox-status').count(),0);
+   await change('a'.repeat(64));
+   await page.getByRole('button',{name:'Retry send',exact:true}).waitFor();
+   assert.equal(await page.locator('#composerInput').inputValue(),'Private draft');
+   assert.equal(attempts.length,count);
+   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('wisp.drafts.v1')).legacy.text),'untouched');
+   console.log('Account switch preserves isolated drafts and failed sends without replay');
+  }
   assert.deepEqual(errors,[]);await context.close();
  }
  console.log('Optimistic outbox: desktop/mobile, immediate rows and free composer, replies, ordered queue, early live echo, retry IDs, untouched next draft and persisted image reload passed');

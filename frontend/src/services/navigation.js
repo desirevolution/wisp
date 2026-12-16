@@ -1,17 +1,15 @@
-import { apiJson } from '../lib/api.js';
+import { ViewRequest } from '../lib/view-request.ts';
+import { apiJson } from '../lib/api.ts';
 
 /**
  * Owns desktop chat/search navigation and the search request lifecycle.
  * UI side effects that belong to the conversation (opening a chat/message or
  * focusing the composer) are injected so this module stays transport/UI agnostic.
  */
-export function createNavigation({ app, store, selectChat, openMessage, focusComposer, onError = () => {} }) {
-  let searchTimer = null, searchRequest = 0;
+export function createNavigation({ app, state, route, appStore, chatStore, selectChat, openMessage, focusComposer, onError = () => {} }) {
+  let searchTimer = null;
+  const searchRequest = new ViewRequest();
   let globalListenersInstalled = false;
-  const state = new Proxy({}, {
-    get: (_, key) => store.get(key),
-    set: (_, key, value) => { store.set(key, value); return true; },
-  });
   const $ = (selector) => document.querySelector(selector);
   const desktop = () => window.matchMedia('(min-width: 701px)').matches;
   const keyboardItems = () => [...document.querySelectorAll('#chatList .chat,#chatList .search-hit')];
@@ -19,12 +17,9 @@ export function createNavigation({ app, store, selectChat, openMessage, focusCom
   function renderChatList() {
     const list = $('#chatList');
     if (!list) return;
-    list.chats = state.chats.filter(c=>!state.chatStates.get(c.id)?.closed);
-    list.chatStates = state.chatStates;
-    list.selected = state.selectedChatId;
+    list.selected = route.selectedChatId;
     list.filter = state.filter;
     list.searchResults = state.searchResults;
-    list.unread = state.unread;
     list.error=state.searchError||'';
     list.keyboardSelection = state.keyboardNavActive ? state.keyboardSelection : null;
     list.requestUpdate();
@@ -67,7 +62,7 @@ export function createNavigation({ app, store, selectChat, openMessage, focusCom
     state.keyboardNavActive = true;
     document.activeElement?.blur?.();
     if (!state.keyboardSelection || !keyboardItems().some(el => el.dataset.key === state.keyboardSelection)) {
-      state.keyboardSelection = state.selectedChatId ? `chat:${state.selectedChatId}` : (keyboardItems()[0]?.dataset.key || null);
+      state.keyboardSelection = route.selectedChatId ? `chat:${route.selectedChatId}` : (keyboardItems()[0]?.dataset.key || null);
     }
     applyKeyboardSelection();
     updateActivePane();
@@ -104,20 +99,20 @@ export function createNavigation({ app, store, selectChat, openMessage, focusCom
   function clearSearch() {
     state.filter = '';state.searchError='';
     state.searchResults = null;
-    clearTimeout(searchTimer);++searchRequest;
+    clearTimeout(searchTimer);searchRequest.cancel();
     const input = $('#search');
     if (input) input.value = '';
     renderChatList();
   }
 
   async function doSearch() {
-    const query = state.filter.trim(),token=++searchRequest;
+    const query = state.filter.trim(), signal=searchRequest.start();
     if (!query) {
       state.searchResults = null;
       renderChatList();
       return;
     }
-    try{const result=await apiJson(`/api/search?q=${encodeURIComponent(query)}&limit=50`);if(token!==searchRequest||state.filter.trim()!==query)return;state.searchResults={chats:result.chats.filter(c=>!state.chatStates.get(c.id)?.closed),messages:result.messages.filter(m=>!state.chatStates.get(m.chat_id)?.closed)};state.searchError='';renderChatList()}catch{if(token===searchRequest){state.searchError='Could not search. Change the search or try again.';renderChatList()}}
+    try{const result=await apiJson(`/api/search?q=${encodeURIComponent(query)}&limit=50`,{signal});if(signal.aborted||state.filter.trim()!==query)return;state.searchResults={chats:result.chats.filter(c=>!chatStore.chatStates.get(c.id)?.closed),messages:result.messages.filter(m=>!chatStore.chatStates.get(m.chat_id)?.closed)};state.searchError='';renderChatList()}catch{if(!signal.aborted){state.searchError='Could not search. Change the search or try again.';renderChatList()}}
   }
 
   async function openSearchChat(chatId) {
@@ -162,7 +157,7 @@ export function createNavigation({ app, store, selectChat, openMessage, focusCom
       updateActivePane();
     });
     search?.addEventListener('input', event => {
-      state.filter = event.target.value;state.searchError='';++searchRequest;
+      state.filter = event.target.value;state.searchError='';searchRequest.cancel();
       clearTimeout(searchTimer);
       searchTimer = setTimeout(() => void doSearch(), 180);
     });
@@ -175,7 +170,7 @@ export function createNavigation({ app, store, selectChat, openMessage, focusCom
     if (globalListenersInstalled) return;
     globalListenersInstalled = true;
     document.addEventListener('keydown', event => {
-      if (state.chatPickerOpen || document.querySelector('dialog[open]') || event.defaultPrevented || event.target.closest?.('.image-viewer,.message-actions,.message-popover,.reaction-chips,.quoted-message,wisp-emoji-picker') || !desktop() || state.settingsOpen || state.connection.state !== 'connected') return;
+      if (state.chatPickerOpen || document.querySelector('dialog[open]') || event.defaultPrevented || event.target.closest?.('.image-viewer,.message-actions,.message-popover,.reaction-chips,.quoted-message,wisp-emoji-picker') || !desktop() || state.settingsOpen || appStore.connection.state !== 'connected') return;
       const active = document.activeElement;
       const isComposer = active?.id === 'composerInput';
       const isSearch = active?.id === 'search';
@@ -216,7 +211,7 @@ export function createNavigation({ app, store, selectChat, openMessage, focusCom
       }
     });
     document.addEventListener('pointerdown', event => {
-      if (state.chatPickerOpen || !desktop() || state.settingsOpen || state.connection.state !== 'connected') return;
+      if (state.chatPickerOpen || !desktop() || state.settingsOpen || appStore.connection.state !== 'connected') return;
       if (event.target.closest('button,input,textarea,a,[contenteditable="true"],.chat,.search-hit,.bubble,.media-tile,.link-card,.modal,.chat-controls,.image-viewer')) return;
       if (event.target.closest('.sidebar')) activateChatPane();
       else if (event.target.closest('.conversation')) activateConversationPane();

@@ -185,7 +185,7 @@ func TestFailedReadSyncJobBacksOffInsteadOfRetryingEveryTick(t *testing.T) {
 	s.readTransport = f
 	s.SetReadMode(store.ReadModeSelf)
 	sender := "123@s.whatsapp.net"
-	if err := s.store.SaveLive(model.Message{ID: "one", WhatsAppID: "one", ChatID: sender, SenderID: &sender, Timestamp: 10, Type: "chat"}, "C", "private"); err != nil {
+	if _, err := s.store.SaveLive(model.Message{ID: "one", WhatsAppID: "one", ChatID: sender, SenderID: &sender, Timestamp: 10, Type: "chat"}, "C", "private"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.store.MarkChatReadThrough(sender, 1, "one"); err != nil {

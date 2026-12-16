@@ -22,6 +22,7 @@ RUN go mod download all && go mod verify
 COPY cmd ./cmd
 COPY internal ./internal
 COPY frontend ./frontend
+COPY tsconfig.json biome.json ./
 COPY scripts ./scripts
 COPY tests ./tests
 COPY README.md ./

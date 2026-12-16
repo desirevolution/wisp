@@ -1,0 +1,106 @@
+{
+  "chats": [
+    {
+      "id": "c",
+      "last_body": "Hello",
+      "last_from_me": 0,
+      "last_message_at": 42,
+      "last_message_id": "m1",
+      "last_sender_name": null,
+      "last_type": "chat",
+      "mute_until": 0,
+      "name": "C",
+      "type": "private"
+    }
+  ],
+  "config": {
+    "followNewMessages": false,
+    "mirrorOnly": false,
+    "readMode": "wisp",
+    "sendEnabled": true
+  },
+  "connection": {
+    "account": null,
+    "error": null,
+    "errorCode": null,
+    "qr": null,
+    "state": "connected"
+  },
+  "empty": null,
+  "message": {
+    "body": "Hello",
+    "chat_id": "c",
+    "deleted": false,
+    "edit_history": null,
+    "edit_original_available": false,
+    "edit_version": 0,
+    "edited": false,
+    "edited_at": 0,
+    "from_me": 0,
+    "has_media": 0,
+    "id": "m1",
+    "reaction_version": 0,
+    "reactions": null,
+    "sender_id": null,
+    "sender_name": null,
+    "timestamp": 42,
+    "type": "chat",
+    "whatsapp_id": "m1"
+  },
+  "messages": [
+    {
+      "body": "Hello",
+      "chat_id": "c",
+      "created_at": 42,
+      "deleted": false,
+      "edit_history": [],
+      "edit_original_available": false,
+      "edit_version": 0,
+      "edited": false,
+      "edited_at": 0,
+      "filename": null,
+      "from_me": 0,
+      "has_media": 0,
+      "id": "m1",
+      "media_filename": null,
+      "media_id": null,
+      "media_mime": null,
+      "media_status": null,
+      "mime_type": null,
+      "reaction_version": 0,
+      "reactions": [],
+      "sender_id": null,
+      "sender_name": null,
+      "timestamp": 42,
+      "type": "chat",
+      "whatsapp_id": "m1"
+    }
+  ],
+  "reaction": {
+    "chat_id": "c",
+    "message_id": "m1",
+    "reactions": [
+      {
+        "actor_id": "",
+        "actor_name": "",
+        "chat_id": "",
+        "emoji": "👍",
+        "from_me": true,
+        "message_id": "",
+        "timestamp_ms": 0
+      }
+    ],
+    "version": 0
+  },
+  "unread": {
+    "chat_id": "c",
+    "closed": false,
+    "draft_revision": 0,
+    "first_unread_id": "m1",
+    "last_incoming_id": "m1",
+    "mute_until": 0,
+    "read_sequence": 0,
+    "unread_sequence": 1,
+    "version": 1
+  }
+}

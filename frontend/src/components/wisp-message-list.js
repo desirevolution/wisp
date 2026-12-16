@@ -1,3 +1,4 @@
+import { keyed } from 'lit/directives/keyed.js';
 import { replyThumbnail } from '../lib/reply-thumbnail.js';
 import { LitElement, html, nothing } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
@@ -257,7 +258,7 @@ export class WispMessageList extends LitElement {
     if(this.loading)return html`<div class="message-loading" role="status">Loading messages…</div>`;
     if(!this.messages.length)return html`<div class="empty">No mirrored messages yet.</div>`;
     let lastDay=null;
-    return html`
+    return keyed(this.chatId,html`
       <div class="history-head" aria-live="polite">
         ${this.loadingOlder?html`<div class="history-loading"><span class="sync-spinner"></span><span>Loading older messages…</span></div>`:
           this.olderError?html`<div class="history-error"><span>Could not load older messages.</span><button class="load-older" @click=${this._loadOlder}>Retry</button></div>`:
@@ -284,7 +285,7 @@ export class WispMessageList extends LitElement {
           </div>`;
       })}
       ${this.renderPanel()}
-    `;
+    `);
   }
 }
 customElements.define('wisp-message-list',WispMessageList);

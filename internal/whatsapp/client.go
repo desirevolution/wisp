@@ -227,8 +227,7 @@ func (s *Service) handle(raw any) {
 	case *events.Connected:
 		var a *string
 		if s.client.Store.ID != nil {
-			x := s.client.Store.ID.User
-			a = &x
+			a = s.accountID(s.client.Store.ID.User)
 		}
 		s.mu.RLock()
 		initialBootstrap := s.status.InitialBootstrap
@@ -239,7 +238,8 @@ func (s *Service) handle(raw any) {
 		s.set(model.Status{State: "disconnected"})
 	case *events.LoggedOut:
 		x := fmt.Sprint(e.Reason)
-		s.set(model.Status{State: "error", Error: &x})
+		code := "logged_out"
+		s.set(model.Status{State: "error", Error: &x, ErrorCode: &code})
 	case *events.AppStateSyncError:
 		s.onReadAppStateError(e)
 	case *events.AppStateSyncComplete:
@@ -985,6 +985,9 @@ func (s *Service) FetchOlder(ctx context.Context, chat, beforeID string, beforeT
 	if s.store.HistoryExhausted(chat) {
 		return nil
 	}
+	if s.client == nil || !s.client.IsConnected() {
+		return errors.New("history unavailable")
+	}
 
 	// The concrete API page boundary is authoritative. Looking up an independent
 	// persisted cursor here can select a newer bootstrap message and skip the gap
@@ -1246,6 +1249,7 @@ func (s *Service) rememberMedia(id string, dl whatsmeow.DownloadableMessage) {
 	s.mediaMu.Unlock()
 	time.AfterFunc(15*time.Minute, func() { s.mediaMu.Lock(); delete(s.mediaRecent, id); s.mediaMu.Unlock() })
 }
+
 // safeExtPattern keeps the peer-supplied filename extension to a plain suffix.
 var safeExtPattern = regexp.MustCompile(`^\.[a-z0-9]{1,9}$`)
 

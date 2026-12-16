@@ -27,7 +27,7 @@ async function incoming(){
 const server=createServer(async(req,res)=>{
  const url=new URL(req.url,'http://local');const json=(data,code=200)=>{res.writeHead(code,{'content-type':'application/json'});res.end(JSON.stringify(data))};
  if(url.pathname==='/api/events'){if(!streamAvailable){res.writeHead(503);res.end();return}res.writeHead(200,{'content-type':'text/event-stream','cache-control':'no-cache'});res.write(': connected\n\n');streams.add(res);req.on('close',()=>streams.delete(res));return}
- if(url.pathname==='/api/status')return json({whatsapp:{state:'connected'},send:{enabled:true},chat_states:[...prefs.values()]});
+ if(url.pathname==='/api/status')return json({whatsapp:{state:'connected',account:'a'.repeat(64)},send:{enabled:true},chat_states:[...prefs.values()]});
  if(url.pathname==='/api/config')return json({sendEnabled:true,mirrorOnly:false});
  if(url.pathname==='/api/push/public-key')return json({publicKey:''});
  if(url.pathname==='/api/chats')return json([...chats.values()].filter(c=>!preference(c.id).closed).map(c=>({...c,mute_until:preference(c.id).mute_until})));

@@ -1,0 +1,131 @@
+{
+  "browser": "158.0.8127.0",
+  "node": "v24.24.0",
+  "B1": [],
+  "B2": [],
+  "B3": [],
+  "B4": [
+    {
+      "i": 0,
+      "bytes": 2584060,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3647,
+      "jsEventListeners": 425
+    },
+    {
+      "i": 25,
+      "bytes": 2980664,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3647,
+      "jsEventListeners": 425
+    },
+    {
+      "i": 50,
+      "bytes": 2994896,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3647,
+      "jsEventListeners": 425
+    },
+    {
+      "i": 75,
+      "bytes": 3049988,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3647,
+      "jsEventListeners": 425
+    },
+    {
+      "i": 100,
+      "bytes": 3054764,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3647,
+      "jsEventListeners": 425
+    },
+    {
+      "i": 125,
+      "bytes": 3064884,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3647,
+      "jsEventListeners": 425
+    },
+    {
+      "i": 150,
+      "bytes": 3084364,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3647,
+      "jsEventListeners": 425
+    },
+    {
+      "i": 175,
+      "bytes": 3083852,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3647,
+      "jsEventListeners": 425
+    },
+    {
+      "i": 200,
+      "bytes": 3089980,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3647,
+      "jsEventListeners": 425
+    },
+    {
+      "i": 225,
+      "bytes": 3096216,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3647,
+      "jsEventListeners": 425
+    },
+    {
+      "i": 250,
+      "bytes": 3097084,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3647,
+      "jsEventListeners": 425
+    },
+    {
+      "i": 275,
+      "bytes": 3207996,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3647,
+      "jsEventListeners": 425
+    },
+    {
+      "i": 300,
+      "bytes": 3268292,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3647,
+      "jsEventListeners": 425
+    }
+  ],
+  "B5": [],
+  "B6": {
+    "index.html": [
+      885,
+      428
+    ],
+    "assets/index-DiTrDYjV.js": [
+      164251,
+      50359
+    ],
+    "assets/index-ftlmY29S.css": [
+      50172,
+      10467
+    ]
+  },
+  "dependencies": {
+    "lit": "^3.3.3"
+  }
+}

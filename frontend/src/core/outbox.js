@@ -1,3 +1,4 @@
+import {compareMessages} from '../core/message-order.ts';
 // Snapshots belong to the outbox, never to the next editable draft.
 export function createOutbox({transport,storage=null,newId=()=>`3EB0${[...crypto.getRandomValues(new Uint8Array(9))].map(b=>b.toString(16).padStart(2,'0')).join('').toUpperCase()}`,now=()=>Date.now()}={}){
  const entries=new Map(),revisions=new Map(),listeners=new Set(),tails=new Map();let writes=Promise.resolve();
@@ -20,6 +21,7 @@ export function createOutbox({transport,storage=null,newId=()=>`3EB0${[...crypto
  function retry(id){const entry=entries.get(id);if(!entry||entry.status!=='failed')return Promise.resolve(false);entry.status='queued';entry.error='';notify('changed',entry);void save(entry);return schedule(entry)}
  function observe(message){for(const entry of entries.values())if(entry.chatId===message.chat_id&&(entry.serverId||entry.id)===message.id&&message.from_me){entry.delivered=true;entry.status='confirmed';void save(entry)}}
  function merge(chatId,rows){
+  if(!entries.size)return rows;
   const result=[...rows];
   for(const entry of [...entries.values()]){
    if(entry.chatId!==chatId)continue;
@@ -28,7 +30,7 @@ export function createOutbox({transport,storage=null,newId=()=>`3EB0${[...crypto
    const local={...(server||{}),id:entry.serverId||entry.id,chat_id:chatId,from_me:1,sender_name:'You',type:entry.image?'image':'chat',body:entry.text,timestamp:Math.floor(entry.createdAt/1000),reply:entry.reply?{...entry.reply,from_me:entry.reply.sender_name==='You'}:null,has_media:entry.image?1:0,media_status:entry.image?'ready':null,media_id:server?.media_id||entry.serverId||entry.id,media_width:server?.media_width||entry.image?.width,media_height:server?.media_height||entry.image?.height,server_image_ready:Boolean(server?.media_status==='ready'),local_image_url:entry.image?.url,reactions:[],outbox:{id:entry.id,status:entry.status,error:entry.error}};
    if(server)result[result.indexOf(server)]=local;else result.push(local);
   }
-  return result.sort((a,b)=>a.timestamp-b.timestamp||a.id.localeCompare(b.id));
+  return result.sort(compareMessages);
  }
  function invalidate(chat,revision){if(!Number.isSafeInteger(revision)||revision<=(revisions.get(chat)||0))return;revisions.set(chat,revision);for(const e of [...entries.values()])if(e.chatId===chat&&e.status!=='confirmed'&&(e.serverRevision||0)<revision){remove(e.id);notify('changed',e)}}
  function completePreview(id){const entry=entries.get(id);if(entry?.image&&entry.delivered){remove(id);notify('changed',entry)}}

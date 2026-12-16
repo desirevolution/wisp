@@ -1,0 +1,143 @@
+{
+  "browser": "158.0.8127.0",
+  "node": "v24.24.0",
+  "B1": [
+    {
+      "cold": [
+        42,
+        47
+      ],
+      "warm": [
+        49,
+        46
+      ]
+    },
+    {
+      "cold": [
+        44,
+        47
+      ],
+      "warm": [
+        45,
+        47
+      ]
+    },
+    {
+      "cold": [
+        53,
+        47
+      ],
+      "warm": [
+        48,
+        48
+      ]
+    }
+  ],
+  "B2": [
+    {
+      "ms": 197,
+      "count": 500,
+      "nodes": 6803,
+      "images": 100
+    },
+    {
+      "ms": 156,
+      "count": 500,
+      "nodes": 6803,
+      "images": 100
+    },
+    {
+      "ms": 283,
+      "count": 500,
+      "nodes": 6803,
+      "images": 100
+    }
+  ],
+  "B3": [
+    148,
+    215,
+    191
+  ],
+  "B4": [
+    {
+      "i": 0,
+      "bytes": 2583552,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3647,
+      "jsEventListeners": 425
+    },
+    {
+      "i": 25,
+      "bytes": 3224272,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3670,
+      "jsEventListeners": 427
+    },
+    {
+      "i": 50,
+      "bytes": 3341936,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3670,
+      "jsEventListeners": 427
+    },
+    {
+      "i": 75,
+      "bytes": 3396176,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3670,
+      "jsEventListeners": 427
+    },
+    {
+      "i": 100,
+      "bytes": 3466884,
+      "listChildren": 259,
+      "documents": 2,
+      "nodes": 3670,
+      "jsEventListeners": 427
+    }
+  ],
+  "B5": [
+    {
+      "ms": 182,
+      "opens": 2,
+      "visibleInDOM": 250,
+      "duplicates": 0,
+      "missing": 0
+    },
+    {
+      "ms": 181,
+      "opens": 2,
+      "visibleInDOM": 250,
+      "duplicates": 0,
+      "missing": 0
+    },
+    {
+      "ms": 293,
+      "opens": 2,
+      "visibleInDOM": 250,
+      "duplicates": 0,
+      "missing": 0
+    }
+  ],
+  "B6": {
+    "index.html": [
+      885,
+      428
+    ],
+    "assets/index-DiTrDYjV.js": [
+      164251,
+      50359
+    ],
+    "assets/index-ftlmY29S.css": [
+      50172,
+      10467
+    ]
+  },
+  "dependencies": {
+    "lit": "^3.3.3"
+  }
+}

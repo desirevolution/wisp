@@ -1,6 +1,6 @@
 import { LitElement, html, nothing } from 'lit';
 import {live} from 'lit/directives/live.js';
-import {apiJson} from '../lib/api.js';
+import {apiJson} from '../lib/api.ts';
 import { icon } from '../lib/icons.js';
 import { friendlyError } from './wisp-connection.js';
 
@@ -48,7 +48,8 @@ export class WispSettings extends LitElement {
         <option value="devices" ?selected=${this.readMode==='devices'}>Sync my devices</option>
         <option value="receipts" ?selected=${this.readMode==='receipts'}>Send WhatsApp read receipts</option>
       </select></div><p class="read-mode-hint">${this.readMode==='receipts'?'Uses your WhatsApp read-receipt privacy setting.':this.readMode==='devices'?'Syncs your own devices without sending a normal read receipt to the sender.':'Keeps read status in Wisp. WhatsApp remains unchanged.'}</p><hr>
-      <div class="setting-row"><div><b>WhatsApp connection</b><p><i class="dot ${s.state==='connected'?'ok':s.state==='error'?'bad':''}"></i>${label}${s.account?` · ${s.account}`:''}</p></div><button @click=${()=>this.emit('settings-reconnect')}>Reconnect</button></div>
+      <div class="setting-row"><div><b>Messages</b><p>Check for updates from Wisp.</p></div><button @click=${()=>this.emit('settings-refresh')}>Refresh</button></div>
+      <div class="setting-row"><div><b>WhatsApp connection</b><p><i class="dot ${s.state==='connected'?'ok':s.state==='error'?'bad':''}"></i>${label}</p></div><button @click=${()=>this.emit('settings-reconnect')}>Reconnect</button></div>
       ${s.state==='error'?html`<div class="error-detail"><b>Connection problem</b><p>${friendlyError(s)}</p><details><summary>Technical details</summary><pre>${s.error||''}</pre></details></div>`:nothing}
       <hr>
       <div class="setting-row"><div><b>Push notifications</b><p>${this.pushEnabled?'Enabled for this browser/device.':'Show incoming messages as Web Push notifications.'}</p></div><button class="push" @click=${()=>this.emit('push-toggle')}>${this.pushEnabled?'Disable':'Enable'}</button></div>

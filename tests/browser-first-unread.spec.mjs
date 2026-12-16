@@ -15,7 +15,7 @@ const server=createServer(async(req,res)=>{
  const url=new URL(req.url,'http://local'),path=url.pathname;
  const json=(x,code=200)=>{res.writeHead(code,{'content-type':'application/json'});res.end(JSON.stringify(x))};
  if(path==='/api/events'){res.writeHead(200,{'content-type':'text/event-stream'});res.write(': ready\n\n');streams.add(res);req.on('close',()=>streams.delete(res));return}
- if(path==='/api/status')return json({whatsapp:{state:'connected'},send:{enabled:true},chat_states:[pref]});
+ if(path==='/api/status')return json({whatsapp:{state:'connected',account:'a'.repeat(64)},send:{enabled:true},chat_states:[pref]});
  if(path==='/api/config')return json({sendEnabled:true});
  if(path==='/api/push/public-key')return json({publicKey:''});
  if(path==='/api/chats')return json([{id:'c',name:'Family',type:'group',last_message_at:pref.unread_sequence}]);

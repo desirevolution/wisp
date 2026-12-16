@@ -35,6 +35,7 @@ type Server struct {
 	public        string
 	assets        fs.FS
 
+	accountMu    sync.RWMutex
 	mediaQueueMu sync.Mutex
 	mediaQueued  map[string]struct{}
 }
@@ -279,6 +280,8 @@ func (s *Server) whatsappReconnect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) whatsappLogout(w http.ResponseWriter, r *http.Request) {
+	s.accountMu.Lock()
+	defer s.accountMu.Unlock()
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -337,6 +340,13 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	// sub-handler, not only the state/edits/deletions/reactions paths.
 	id = s.st.ResolveChat(id)
 	if len(parts) == 2 && parts[1] == "read" {
+		if r.Header.Get("X-Wisp-Account") != "" {
+			s.accountMu.RLock()
+			defer s.accountMu.RUnlock()
+			if !s.checkAccount(w, r) {
+				return
+			}
+		}
 		s.markChatRead(w, r, id)
 		return
 	}
@@ -422,6 +432,11 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
+		s.accountMu.RLock()
+		defer s.accountMu.RUnlock()
+		if !s.checkAccount(w, r) {
+			return
+		}
 		rows, err := s.wa.SendReaction(ctx, id, mid, *body.Emoji)
 		if err != nil {
 			code := 502
@@ -481,6 +496,11 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
+		s.accountMu.RLock()
+		defer s.accountMu.RUnlock()
+		if !s.checkAccount(w, r) {
+			return
+		}
 		msgID, err := s.wa.SendText(ctx, id, body.Text, body.ReplyTo, r.Header.Get("X-Wisp-Message-ID"))
 		if err != nil {
 			code := 502
@@ -571,7 +591,7 @@ func urlDecode(x string) (string, error) {
 	return strings.TrimPrefix(r.URL.Path, "/"), nil
 }
 func (s *Server) sse(w http.ResponseWriter, r *http.Request) {
-	f, ok := w.(http.Flusher)
+	_, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "stream unsupported", 500)
 		return
@@ -579,22 +599,38 @@ func (s *Server) sse(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
-	writeEvent(w, "connection", s.wa.Status())
-	f.Flush()
-	// Reliable mailbox: a slow browser client must not lose events (the plain
-	// Subscribe channel drops after 64 pending events). "*" receives every type.
 	id, ch := s.bus.SubscribeReliable("*")
 	defer s.bus.Unsubscribe(id)
+	// A closed mailbox cannot release a handler blocked in a socket write.
+	controller := http.NewResponseController(w)
+	send := func(kind string, data any) error {
+		_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		defer controller.SetWriteDeadline(time.Time{})
+		if kind == "" {
+			fmt.Fprint(w, ": ping\n\n")
+		} else {
+			writeEvent(w, kind, data)
+		}
+		return controller.Flush()
+	}
+	if send("connection", s.wa.Status()) != nil {
+		return
+	}
 	ping := time.NewTicker(25 * time.Second)
 	defer ping.Stop()
 	for {
 		select {
-		case e := <-ch:
-			writeEvent(w, e.Type, e.Data)
-			f.Flush()
+		case e, ok := <-ch:
+			if !ok {
+				return
+			}
+			if send(e.Type, e.Data) != nil {
+				return
+			}
 		case <-ping.C:
-			fmt.Fprint(w, ": ping\n\n")
-			f.Flush()
+			if send("", nil) != nil {
+				return
+			}
 		case <-r.Context().Done():
 			return
 		}
@@ -651,4 +687,14 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	fallback := r.Clone(r.Context())
 	fallback.URL.Path = "/"
 	http.FileServer(http.FS(s.assets)).ServeHTTP(w, fallback)
+}
+
+// Validate after reading the body, while holding the same lock as explicit unlink.
+func (s *Server) checkAccount(w http.ResponseWriter, r *http.Request) bool {
+	status := s.wa.Status()
+	if status.State != "connected" || status.Account == nil || *status.Account == "" || *status.Account != r.Header.Get("X-Wisp-Account") {
+		jsonOut(w, 409, map[string]string{"error": "Account unavailable or changed"})
+		return false
+	}
+	return true
 }

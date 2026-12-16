@@ -16,12 +16,13 @@ type Bus struct {
 // A reliable subscriber buffers bursts in memory without blocking publishers or
 // losing events when an SSE subscriber is slow. Pending events are not durable.
 type mailbox struct {
-	mu    sync.Mutex
-	queue []Event
-	wake  chan struct{}
-	stop  chan struct{}
-	out   chan Event
-	kind  string
+	mu      sync.Mutex
+	queue   []Event
+	wake    chan struct{}
+	stop    chan struct{}
+	out     chan Event
+	kind    string
+	stopped bool
 }
 
 func New() *Bus { return &Bus{subs: map[int]chan Event{}, reliable: map[int]*mailbox{}} }
@@ -30,6 +31,7 @@ func New() *Bus { return &Bus{subs: map[int]chan Event{}, reliable: map[int]*mai
 // (e.g. a push provider outage with serial retries) must not grow memory
 // without limit; once the buffer is full, newer events are dropped.
 const maxMailboxQueue = 1024
+
 func (b *Bus) Publish(e Event) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
@@ -44,7 +46,14 @@ func (b *Bus) Publish(e Event) {
 			continue
 		}
 		m.mu.Lock()
-		if len(m.queue) >= maxMailboxQueue {
+		if m.stopped || len(m.queue) >= maxMailboxQueue {
+			// A stalled browser must reconnect and reconcile instead of silently
+			// continuing after a dropped event. Provider queues are independent.
+			if m.kind == "*" && !m.stopped {
+				m.stopped = true
+				m.queue = nil
+				close(m.stop)
+			}
 			m.mu.Unlock()
 			continue
 		}
@@ -112,6 +121,8 @@ func (b *Bus) Unsubscribe(id int) {
 	}
 	if m := b.reliable[id]; m != nil {
 		delete(b.reliable, id)
-		close(m.stop)
+		if !m.stopped {
+			close(m.stop)
+		}
 	}
 }

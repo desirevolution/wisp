@@ -12,7 +12,7 @@ const server=createServer(async(req,res)=>{
  const json=x=>{res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(x))};
  if(path==='/api/events'){res.writeHead(200,{'content-type':'text/event-stream'});res.write(': ready\n\n');streams.add(res);req.on('close',()=>streams.delete(res));return}
  if(path==='/api/config')return json({sendEnabled:true,readMode:mode});
- if(path==='/api/status')return json({whatsapp:{state:'connected'},send:{enabled:true},push:{},chat_states:Object.values(states)});
+ if(path==='/api/status')return json({whatsapp:{state:'connected',account:'a'.repeat(64)},send:{enabled:true},push:{},chat_states:Object.values(states)});
  if(path==='/api/chats')return json(Object.entries(rows).map(([id,list])=>({id,name:id==='own'?'Own messages':'History',type:'private',last_message_id:list.at(-1).id,last_message_at:list.at(-1).timestamp})));
  if(path==='/api/push/public-key')return json({publicKey:''});
  const match=path.match(/^\/api\/chats\/(own|history)\/(messages|read)$/);
