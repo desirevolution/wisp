@@ -23,7 +23,6 @@ export function createNavigation({ app, state, route, appStore, chatStore, selec
     list.searchResults = state.searchResults;
     list.error=state.searchError||'';
     list.keyboardSelection = state.keyboardNavActive ? state.keyboardSelection : null;
-    list.requestUpdate();
   }
 
   function updateKeyboardModeIndicator() {

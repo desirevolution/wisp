@@ -184,19 +184,19 @@ const loadChats=createChatRefresh(async fromSync=>{
   if(version!==liveVersion){scheduleChatListRefresh();return}
   chatStore.replace(rows);
   scheduleMuteRefresh();
-  renderChatList();
   renderConversationHeader();
 });
 let muteRefreshTimer;
 function scheduleMuteRefresh(){
  clearTimeout(muteRefreshTimer);
  const values=[...chatStore.chatStates.values(),...chatStore.chats].map(p=>p.mute_until*1000-Date.now()).filter(ms=>ms>0);
- if(values.length)muteRefreshTimer=setTimeout(()=>{renderChatList();renderConversationHeader();$('#chatControls')?.requestUpdate();$('#chatPicker')?.requestUpdate();scheduleMuteRefresh()},Math.min(...values,2147483647)+20);
+ if(values.length)muteRefreshTimer=setTimeout(()=>{chatStore.notify();renderConversationHeader();$('#chatControls')?.requestUpdate();$('#chatPicker')?.requestUpdate();scheduleMuteRefresh()},Math.min(...values,2147483647)+20);
 }
 function applyChatState(p) {
   applyChatStates([p]);
 }
 function applyChatStates(rows) {
+  const search = state.searchResults;
   let changed = false;
   for (const p of rows) {
     if (!chatStore.applyState(p)) continue;
@@ -216,7 +216,7 @@ function applyChatStates(rows) {
   if (!changed) return;
   $('#chatPicker')?.requestUpdate();
   scheduleMuteRefresh();
-  renderChatList();
+  if(search!==state.searchResults)navigation.renderChatList();
   renderConversationHeader();
 }
 function showChatControls(mode){
@@ -316,7 +316,7 @@ async function failChatPreparation(token,error){
 async function selectChat(id,{restore=false}={}){if(route.imageViewer)dismissImageViewer();viewHistory?.openChat(id,{preserveImage:restore});imageScrollIntent=null;
   if(id===route.selectedChatId&&route.view==='chat'){
     if(state.chatPreparing&&!state.chatLoadError)return;
-    if(!state.chatPreparing&&!unreadCount(chatStore.chatStates.get(id))){app.classList.add('open');markVisibleChatRead();renderChatList();renderConversationHeader();focusComposer();return}
+    if(!state.chatPreparing&&!unreadCount(chatStore.chatStates.get(id))){app.classList.add('open');markVisibleChatRead();focusComposer();return}
   }
   rememberPosition();
   messages.leave(route.selectedChatId);
@@ -432,10 +432,11 @@ function applyEdit(data){
   return true;
 }
 async function updateEditView(data){
-  if(applyEdit(data))await conversation.refreshMessages();
+  const before=messages.get(route.selectedChatId)?.rows;
+  if(applyEdit(data)&&before!==messages.get(route.selectedChatId)?.rows)await conversation.refreshMessages();
 }
 async function updateDeletionView(data){
-  const token=chatLoadToken;
+  const token=chatLoadToken,before=messages.get(route.selectedChatId)?.rows;
   messages.change(data.chat_id,data.message_id,{deleted:true});
   if(route.selectedChatId===data.chat_id&&!messages.get(data.chat_id)?.byId.has(data.message_id)){
     try{
@@ -444,7 +445,7 @@ async function updateDeletionView(data){
       if(target&&token===chatLoadToken)messages.merge(data.chat_id,[target]);
     }catch{} // Local target may have been explicitly purged.
   }
-  if(token===chatLoadToken)await conversation.refreshMessages('preserve');
+  if(token===chatLoadToken&&before!==messages.get(route.selectedChatId)?.rows)await conversation.refreshMessages('preserve');
 }
 async function syncReactions(){
   const signal=chatLoadToken,chat=route.selectedChatId;if(!chat||!state.messages.length)return;
@@ -466,7 +467,6 @@ async function syncReactions(){
     if(signal?.aborted||route.selectedChatId!==chat)return;
     for(const data of changes??[])applyEdit(data);
   }
-  renderChatList();
   await conversation.refreshMessages('preserve');
 }
 function rebuild(timeline,rows,baseline){
@@ -552,12 +552,22 @@ function renderShell({refreshMessages=true}={}){
   renderUpdateNotice();
   syncSettings();if(paused&&$('#newMessages'))$('#newMessages').hidden=true;
   if(connected&&!initialSetup){
-    renderChatList();renderConversationHeader();
+    navigation.renderChatList();renderConversationHeader();
     if(refreshMessages&&route.view==='chat')void conversation.renderMessages().then(()=>{if(suspendedAnchor){state.scrollMode='idle';conversation.restoreScrollAnchor(suspendedAnchor);suspendedAnchor=null}});
 
   }
 }
-function renderChatList(){document.title=unreadTabTitle(chatStore);navigation?.renderChatList()}
+// Chat rows subscribe through StoreController. The tab title lives outside Lit.
+let titlePending=false;
+chatStore.subscribe(()=>{
+  if(titlePending)return;
+  titlePending=true;
+  queueMicrotask(()=>{
+    titlePending=false;
+    const title=unreadTabTitle(chatStore);
+    if(document.title!==title)document.title=title;
+  });
+});
 function renderConversationHeader(){const title=$('#conversationTitle'),btn=$('#mediaBtn');if(!title)return;const c=chatStore.chats.find(c=>c.id===route.selectedChatId)||chatStore.knownChats.get(route.selectedChatId);const pref=chatStore.chatStates.get(route.selectedChatId)||c;const badge=$('#headerMuted');if(badge){badge.hidden=!chatMuted(pref);badge.title=muteLabel(pref);badge.setAttribute('aria-label',muteLabel(pref))}title.textContent=(c?displayName(c.name,c.id,c.type,c.is_self):'Messages')+(route.imageViewer?' · Image':'');if(btn)btn.hidden=!route.selectedChatId||Boolean(route.imageViewer)}
 async function retryMedia(messageId){
   const el=$('#messages');
@@ -785,7 +795,8 @@ const handlers={
  if(next.state!=='connected'){connectionEpoch++;verifyAccount(next);if(leaving)return}
  else if(next.account&&account&&next.account!==account){resetAccount();return}
  else if(!account||!wasConnected){resume();return}
- appStore.connection=next;renderShell()
+ const refreshMessages=!wasConnected||next.state!=='connected'||appStore.connection.initialBootstrap!==next.initialBootstrap;
+ appStore.connection=next;renderShell({refreshMessages})
 },
 'config':x=>{liveVersion++;const previous=appStore.mirrorOnly||!appStore.sendEnabled;
  applyConfig(x);
@@ -803,8 +814,7 @@ const handlers={
     if(active&&atBottom&&!state.chatPreparing&&!state.loadingOlder)timeline.trim(500);
     m=timeline.byId.get(m.id)??m;
   }
-  if(chatStore.preview(m)){renderChatList();renderConversationHeader()}
-  else loadChats().catch(()=>{});
+  if(!chatStore.preview(m))loadChats().catch(()=>{});
   if(active){
     if(!duplicate&&route.view==='chat'){
       const token=chatLoadToken;
@@ -821,7 +831,7 @@ const handlers={
   }
   const pref=chatStore.chatStates.get(m.chat_id);
   if(duplicate||m.from_me||pref?.closed)return;
-  if(!Number.isSafeInteger(pref?.unread_sequence)){chatStore.localUnread(m.chat_id,true);renderChatList()}
+  chatStore.localUnread(m.chat_id,true);
   if(appStore.mirrorOnly&&appStore.followNewMessages&&!state.settingsOpen&&!state.chatPickerOpen&&!m.silent&&!chatMuted(pref))selectChat(m.chat_id);
 },
 'media':async d=>{

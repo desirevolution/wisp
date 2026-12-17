@@ -21,7 +21,6 @@ export function createGallery({ app, route, apiJson, openMessage, onViewChange =
     el.rows = rows;
     el.loading = loading;
     el.error = error;
-    el.requestUpdate();
     await el.updateComplete;
     return el;
   }
