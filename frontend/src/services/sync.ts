@@ -1,6 +1,6 @@
 import { compareMessages } from '../core/message-order.ts';
 import type { MessageStore } from '../core/message-store.ts';
-import { ApiError, apiJson } from '../lib/api.ts';
+import { ApiError, apiJson, isTransientApiError } from '../lib/api.ts';
 import type { MessageRow, ServerEvents } from '../lib/api-types.ts';
 
 type Page = (path: string) => Promise<MessageRow[] | null>;
@@ -100,15 +100,6 @@ export function createChatRefresh(run: (fromSync: boolean) => Promise<void>) {
   };
 }
 
-function transient(e: unknown) {
-  return (
-    e instanceof ApiError &&
-    (e.kind === 'timeout' ||
-      e.kind === 'network' ||
-      (e.kind === 'http' && [408, 500, 502, 503, 504].includes(e.status)))
-  );
-}
-
 export function createSync(
   run: () => Promise<void>,
   delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
@@ -121,7 +112,7 @@ export function createSync(
         await run();
         return;
       } catch (e) {
-        if (i >= 2 || !transient(e)) throw e;
+        if (i >= 2 || !isTransientApiError(e)) throw e;
         await delay(300 * (i + 1));
       }
     }
@@ -183,8 +174,9 @@ export function createReadReconciler(
         if (current !== task) return;
         current = undefined;
         const aborted = error instanceof ApiError && error.kind === 'abort';
-        const notify = !aborted && (backoff === 2000 || !transient(error));
-        if (aborted || transient(error)) {
+        const transient = isTransientApiError(error);
+        const notify = !aborted && (backoff === 2000 || !transient);
+        if (aborted || transient) {
           timer = setTimeout(() => {
             void reconcile().catch(() => {});
           }, backoff);

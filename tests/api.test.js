@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ApiError, apiJson } from '../frontend/src/lib/api.ts';
+import { ApiError, apiJson, isTransientApiError } from '../frontend/src/lib/api.ts';
 import { ViewRequest } from '../frontend/src/lib/view-request.ts';
 
 test('retry a transient GET once and retain the final status and JSON body', async t => {
@@ -97,4 +97,14 @@ test('a late gallery request cannot override a new view', async () => {
   assert.deepEqual(el.rows,['new']);
   gallery.cancel();
   assert.ok(pending[1].signal.aborted);
+});
+
+test('HTTP and reconciliation use the same transient error classification',()=>{
+ for(const status of [408,500,502,503,504])
+  assert.equal(isTransientApiError(new ApiError('http','temporary',status)),true);
+ for(const status of [400,401,403,404,409,429,501])
+  assert.equal(isTransientApiError(new ApiError('http','failure',status)),false);
+ for(const kind of ['network','timeout','abort','auth','invalid-response'])
+  assert.equal(isTransientApiError(new ApiError(kind,'failure')),['network','timeout'].includes(kind));
+ assert.equal(isTransientApiError(new Error('unexpected')),false);
 });

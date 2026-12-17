@@ -58,3 +58,18 @@ test('confirmed text entries are removed without copying the server timeline',as
  assert.strictEqual(outbox.merge('a',rows),rows);
  assert.equal(outbox.list('a').length,0);
 });
+
+test('live echo detection checks sender, chat and acknowledged ID in one pass',async()=>{
+ const outbox=createOutbox({newId:()=> 'local',transport:async()=>({id:'server'})});
+ const job=outbox.enqueue({chatId:'a',text:'hello'});
+ await job.done;
+ const echo={id:'server',chat_id:'a',from_me:1};
+ assert.equal(outbox.observe({...echo,from_me:0}),false);
+ assert.equal(outbox.observe({...echo,chat_id:'b'}),false);
+ assert.equal(outbox.observe({...echo,id:'local'}),false);
+ assert.equal(job.entry.delivered,false);
+ assert.equal(outbox.observe(echo),true);
+ assert.equal(job.entry.delivered,true);
+ outbox.merge('a',[echo]);
+ assert.equal(outbox.observe(echo),false);
+});

@@ -19,7 +19,15 @@ export function createOutbox({transport,storage=null,newId=()=>`3EB0${[...crypto
   entries.set(entry.id,entry);void save(entry);notify('enqueued',entry);return {entry,done:schedule(entry)};
  }
  function retry(id){const entry=entries.get(id);if(!entry||entry.status!=='failed')return Promise.resolve(false);entry.status='queued';entry.error='';notify('changed',entry);void save(entry);return schedule(entry)}
- function observe(message){for(const entry of entries.values())if(entry.chatId===message.chat_id&&(entry.serverId||entry.id)===message.id&&message.from_me){entry.delivered=true;entry.status='confirmed';void save(entry)}}
+ function observe(message){
+  if(!message.from_me)return false;
+  for(const entry of entries.values()){
+   if(entry.chatId!==message.chat_id||(entry.serverId||entry.id)!==message.id)continue;
+   entry.delivered=true;entry.status='confirmed';void save(entry);
+   return true;
+  }
+  return false;
+ }
  function merge(chatId,rows){
   if(!entries.size)return rows;
   let result;

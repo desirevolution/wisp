@@ -14,6 +14,15 @@ export class ApiError extends Error {
   }
 }
 
+export function isTransientApiError(e: unknown) {
+  return (
+    e instanceof ApiError &&
+    (e.kind === 'timeout' ||
+      e.kind === 'network' ||
+      (e.kind === 'http' && [408, 500, 502, 503, 504].includes(e.status)))
+  );
+}
+
 interface Options extends RequestInit {
   timeoutMs?: number;
   // Pass false when the caller owns the retry budget (e.g. reconciliation).
@@ -91,11 +100,7 @@ export async function apiJson<T = unknown>(url: string, options: Options = {}): 
         : cause instanceof ApiError
           ? cause
           : new ApiError('network', 'Network request failed.');
-      const transient =
-        error.kind === 'network' ||
-        error.kind === 'timeout' ||
-        (error.kind === 'http' && [408, 500, 502, 503, 504].includes(error.status));
-      if (!canRetry || attempt > 0 || !transient) throw error;
+      if (!canRetry || attempt > 0 || !isTransientApiError(error)) throw error;
       await pause(caller);
     }
   }

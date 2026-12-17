@@ -789,8 +789,7 @@ const handlers={
  if(previous!==appStore.sendingAllowed)renderShell();else syncSettings()},
 'message':async m=>{
   if(!account||leaving)return;liveVersion++;
-  const localEcho=sessionOutbox.list(m.chat_id).some(e=>(e.serverId||e.id)===m.id);
-  sessionOutbox.observe(m);
+  const localEcho=sessionOutbox.observe(m);
   const active=route.selectedChatId===m.chat_id&&app.classList.contains('open');
   const timeline=messages.get(m.chat_id);
   const duplicate=!messages.firstLive(m.chat_id,m.id)||timeline?.byId.has(m.id);
