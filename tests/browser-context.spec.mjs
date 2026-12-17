@@ -216,6 +216,22 @@ try{
  await page.locator('[data-message-id="long-39"]').waitFor();
  await page.locator('#messages').evaluate(el=>{el.dispatchEvent(new WheelEvent('wheel'));el.scrollTop=350;el.dispatchEvent(new Event('scroll'))});
  const readingTop=await page.locator('#messages').evaluate(el=>el.scrollTop);
+ // A release event must not refresh unrelated chat lists or steal focus.
+ await page.evaluate(async () => {
+   const list = document.querySelector('#chatList');
+   await list.updateComplete;
+   const update = list.requestUpdate;
+   let requests = 0;
+   list.requestUpdate = function(...args) { requests++; return update.apply(this,args); };
+   try {
+     window.testEvents.dispatchEvent(new MessageEvent('update',{data:JSON.stringify({available:true,latest:'v2.3.1'})}));
+     await Promise.resolve();
+     if (requests) throw new Error('Release notification refreshed chat list');
+   } finally { list.requestUpdate = update; }
+ });
+ await page.locator('#updateNotice').filter({hasText:'v2.3.1'}).waitFor({timeout:3000});
+ assert.equal(await page.locator('#messages').evaluate(el=>el.scrollTop),readingTop);
+ await page.evaluate(()=>window.testEvents.dispatchEvent(new MessageEvent('update',{data:JSON.stringify({available:false})})));
  await page.evaluate(({chat,timestamp})=>window.testEvents.dispatchEvent(new MessageEvent('message',{data:JSON.stringify({id:'new-while-reading',chat_id:chat,body:'New incoming',type:'chat',timestamp,from_me:0,reactions:[]})})),{chat,timestamp:messages[0].timestamp+1000});
  await page.locator('[data-message-id="new-while-reading"]').waitFor();
  assert.ok(Math.abs(await page.locator('#messages').evaluate(el=>el.scrollTop)-readingTop)<2,JSON.stringify({readingTop,current:await page.locator('#messages').evaluate(el=>el.scrollTop)}));

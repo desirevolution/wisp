@@ -1,3 +1,4 @@
+import { createSettingsView } from './services/settings-view.js';
 import { isDesktop } from './lib/layout.js';
 import { MessageStore } from './core/message-store.ts';
 import { ViewRequest } from './lib/view-request.ts';
@@ -90,7 +91,10 @@ const state={
     keyboardNavActive: false,
     activePane: 'right',
   };
-let toastTimer=null,settingsReturnFocus=null,settingsKeyHandler=null;
+let toastTimer=null;
+const {open: openSettings, close: closeSettings, sync: syncSettings} = createSettingsView({
+  app, state, appStore, viewHistory, refresh: resume, onClose: () => markVisibleChatRead(),
+});
 let imageScrollIntent=null;
 function showToast(message,kind='error'){let el=$('#appToast');if(!el){el=document.createElement('div');el.id='appToast';app.appendChild(el)}el.className=`app-toast ${kind}`;el.textContent=message;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{el.hidden=true},4500)}
 let navigation,conversation,gallery,pwa;
@@ -186,14 +190,31 @@ function scheduleMuteRefresh(){
  const values=[...chatStore.chatStates.values(),...chatStore.chats].map(p=>p.mute_until*1000-Date.now()).filter(ms=>ms>0);
  if(values.length)muteRefreshTimer=setTimeout(()=>{renderChatList();renderConversationHeader();$('#chatControls')?.requestUpdate();$('#chatPicker')?.requestUpdate();scheduleMuteRefresh()},Math.min(...values,2147483647)+20);
 }
-function applyChatState(p){
- if(!chatStore.applyState(p))return;
- const cleared=sessionDrafts.invalidate(p.chat_id,p.draft_revision);sessionOutbox.invalidate(p.chat_id,p.draft_revision);
- if(cleared)chatStore.localUnread(p.chat_id);
- if(p.closed&&state.searchResults){state.searchResults={chats:state.searchResults.chats.filter(c=>c.id!==p.chat_id),messages:state.searchResults.messages.filter(m=>m.chat_id!==p.chat_id)}}
- $('#chatPicker')?.requestUpdate();
- const controls=$('#chatControls');if(controls?.context.id===p.chat_id)controls.context={...controls.context,state:p};
- scheduleMuteRefresh();renderChatList();renderConversationHeader();
+function applyChatState(p) {
+  applyChatStates([p]);
+}
+function applyChatStates(rows) {
+  let changed = false;
+  for (const p of rows) {
+    if (!chatStore.applyState(p)) continue;
+    changed = true;
+    const cleared = sessionDrafts.invalidate(p.chat_id, p.draft_revision);
+    sessionOutbox.invalidate(p.chat_id, p.draft_revision);
+    if (cleared) chatStore.localUnread(p.chat_id);
+    if (p.closed && state.searchResults) {
+      state.searchResults = {
+        chats: state.searchResults.chats.filter(c => c.id !== p.chat_id),
+        messages: state.searchResults.messages.filter(m => m.chat_id !== p.chat_id),
+      };
+    }
+    const controls = $('#chatControls');
+    if (controls?.context.id === p.chat_id) controls.context = {...controls.context, state:p};
+  }
+  if (!changed) return;
+  $('#chatPicker')?.requestUpdate();
+  scheduleMuteRefresh();
+  renderChatList();
+  renderConversationHeader();
 }
 function showChatControls(mode){
  if(mode==='new'){showChatPicker();return}
@@ -492,39 +513,54 @@ function renderShell({refreshMessages=true}={}){
   render(html`
     <div class="initial-setup" ?hidden=${!initialSetup} role="status" aria-live="polite"><div class="initial-setup-card"><span class="connection-spinner" aria-hidden="true"></span><h2>${appStore.connection.syncPhase==='checking_history'?'Finishing setup…':appStore.connection.syncPhase==='settling_history'?'Preparing chats…':'Importing messages…'}</h2><p>Preparing your chats, messages and contact information.</p></div></div>
     <aside class="sidebar" ?hidden=${initialSetup}>
-      <div class="sidebar-top top" ?hidden=${state.chatPickerOpen&&!paused}><h1><a class="wisp-brand" href="https://github.com/desirevolution/wisp" target="_blank" rel="noopener noreferrer" aria-label="Wisp project on GitHub (opens in a new tab)" title="Wisp on GitHub"><img src="/icons/icon.svg" alt="" width="32" height="32"><span>Wisp</span></a></h1><button class="icon-btn" id="newChatBtn" aria-label="New chat" title="New chat" ?hidden=${paused} @pointerdown=${e=>{if(document.activeElement?.matches('textarea'))e.preventDefault()}} @click=${()=>showChatControls('new')}>${icon('newChat')}</button><button class="icon-btn" id="settingsBtn" aria-label="Open settings" title="Settings">${icon('settings')}</button></div>
-      <div id="searchWrap" class="search" data-key="search" ?hidden=${paused||state.chatPickerOpen}><input id="search" type="search" aria-label="Search chats and messages" placeholder="Search chats and messages" .value=${live(state.filter)} autocomplete="off" autocorrect="off" spellcheck="false"></div>
-      <wisp-chat-list id="chatList" .source=${chatStore} class="chat-list" ?hidden=${paused||state.chatPickerOpen}></wisp-chat-list>
+      <div class="sidebar-top top" ?hidden=${state.chatPickerOpen&&!paused}><h1><a class="wisp-brand" href="https://github.com/desirevolution/wisp" target="_blank" rel="noopener noreferrer" aria-label="Wisp project on GitHub (opens in a new tab)" title="Wisp on GitHub"><img src="/icons/icon.svg" alt="" width="32" height="32"><span>Wisp</span></a></h1><button class="icon-btn" id="newChatBtn" aria-label="New chat" title="New chat" ?hidden=${paused} @pointerdown=${e=>{if(document.activeElement?.matches('textarea'))e.preventDefault()}} @click=${()=>showChatControls('new')}>${icon('newChat')}</button><button class="icon-btn" id="settingsBtn" @click=${openSettings} aria-label="Open settings" title="Settings">${icon('settings')}</button></div>
+      <div id="searchWrap" class="search" data-key="search" ?hidden=${paused||state.chatPickerOpen}><input id="search" @focus=${navigation.onSearchFocus} @input=${navigation.onSearchInput} type="search" aria-label="Search chats and messages" placeholder="Search chats and messages" .value=${live(state.filter)} autocomplete="off" autocorrect="off" spellcheck="false"></div>
+      <wisp-chat-list id="chatList" @chat-open=${navigation.onChatOpen} @message-open=${navigation.onMessageOpen} .source=${chatStore} class="chat-list" ?hidden=${paused||state.chatPickerOpen}></wisp-chat-list>
       <wisp-chat-picker id="chatPicker" class="chat-picker" .blocked=${paused} .chatStates=${chatStore.chatStates} ?hidden=${paused||!state.chatPickerOpen} @chat-picker-close=${()=>void closeChatControls()} @chat-action-complete=${e=>void completeChatAction(e.detail).catch(()=>showToast('Chat was opened, but the view could not refresh. Try again.'))}></wisp-chat-picker>
       <div class="connection-summary" ?hidden=${!connectionHint&&connected}><i class="dot"></i><span role="status">${connectionHint||connectionLabel()}</span></div>
       <div id="keyboardHint" class="keyboard-hint" aria-hidden="true" hidden>↑↓ Navigate · Enter Open</div>
     </aside>
     <div id="sidebarResize" class="sidebar-resize" role="separator" tabindex="0" aria-label="Chat list width" aria-orientation="vertical" title="Resize chat list (arrow keys)" ?hidden=${paused}></div>
     <main class=${route.imageViewer?'conversation image-open':'conversation'} ?hidden=${initialSetup}>
-      <div class="conversation-top top"><button class="back" id="back" aria-label=${route.imageViewer||route.view==='gallery'?'Back to chat':viewHistory?.current().searchMessage?'Back to search results':'Back to chats'} title=${route.imageViewer||route.view==='gallery'?'Back to chat':viewHistory?.current().searchMessage?'Back to search results':'Back to chats'} ?hidden=${paused||!route.selectedChatId}>${icon('back')}</button><div class="conversation-heading"><div class="conversation-title"><h2 id="conversationTitle">Messages</h2>${connectionHint?html`<small role="status">${connectionHint}</small>`:null}</div><span id="headerMuted" class="chat-muted" hidden>${icon('mute')}</span></div><button class="icon-btn media-btn" id="mediaBtn" aria-label="Media, links and documents" title="Media, links and documents" ?disabled=${state.chatPreparing} ?hidden=${paused||!route.selectedChatId}>${icon('grid')}</button><button id="chatMenuBtn" class="icon-btn" ?disabled=${!connected} aria-haspopup="dialog" aria-expanded="false" aria-label="Chat menu" title="Chat menu" ?hidden=${paused||!route.selectedChatId} @pointerdown=${e=>{if(document.activeElement?.matches('textarea'))e.preventDefault()}} @click=${()=>$('#chatControls')?.mode?void closeChatControls():showChatControls('menu')}>${icon('more')}</button></div>
-      <wisp-message-list id="messages" class="messages" .inert=${state.chatPreparing||Boolean(route.imageViewer)} aria-busy=${state.chatPreparing?'true':'false'} ?hidden=${paused||route.view!=='chat'}></wisp-message-list>
+      <div class="conversation-top top"><button class="back" id="back" @click=${goBack} aria-label=${route.imageViewer||route.view==='gallery'?'Back to chat':viewHistory?.current().searchMessage?'Back to search results':'Back to chats'} title=${route.imageViewer||route.view==='gallery'?'Back to chat':viewHistory?.current().searchMessage?'Back to search results':'Back to chats'} ?hidden=${paused||!route.selectedChatId}>${icon('back')}</button><div class="conversation-heading"><div class="conversation-title"><h2 id="conversationTitle">Messages</h2>${connectionHint?html`<small role="status">${connectionHint}</small>`:null}</div><span id="headerMuted" class="chat-muted" hidden>${icon('mute')}</span></div><button class="icon-btn media-btn" id="mediaBtn" @click=${openMedia} aria-label="Media, links and documents" title="Media, links and documents" ?disabled=${state.chatPreparing} ?hidden=${paused||!route.selectedChatId}>${icon('grid')}</button><button id="chatMenuBtn" class="icon-btn" ?disabled=${!connected} aria-haspopup="dialog" aria-expanded="false" aria-label="Chat menu" title="Chat menu" ?hidden=${paused||!route.selectedChatId} @pointerdown=${e=>{if(document.activeElement?.matches('textarea'))e.preventDefault()}} @click=${()=>$('#chatControls')?.mode?void closeChatControls():showChatControls('menu')}>${icon('more')}</button></div>
+      <wisp-message-list id="messages" class="messages"
+        @message-notice=${event=>showToast(event.detail.message,event.detail.kind)}
+        @outbox-preview-ready=${event=>sessionOutbox.completePreview(event.detail.id)}
+        @outbox-retry=${retryOutbox} @image-open=${event=>openImageViewer(event.detail)}
+        @animationend=${finishChatEntrance} @animationcancel=${finishChatEntrance}
+        .inert=${state.chatPreparing||Boolean(route.imageViewer)} aria-busy=${state.chatPreparing?'true':'false'} ?hidden=${paused||route.view!=='chat'}></wisp-message-list>
       <div id="chatLoading" class="chat-loading" role="status" aria-live="polite" ?hidden=${!chatPreparation?.show||paused||route.view!=='chat'}>${state.chatLoadError?html`<div><b>Could not load messages</b><p>${state.chatLoadError}</p><button @click=${()=>{const hit=viewHistory.current().searchMessage;return hit?openMessage(route.selectedChatId,hit,null,{preserveHistory:true}):selectChat(route.selectedChatId)}}>Try again</button></div>`:html`<span>Loading messages…</span>`}</div>
       <wisp-gallery id="gallery" class="messages" ?hidden=${paused||route.view!=='gallery'}></wisp-gallery>
-      <button id="newMessages" class="new-messages" hidden></button>
-      <wisp-composer id="composer" .inert=${state.chatPreparing||Boolean(route.imageViewer)} ?hidden=${paused||!appStore.sendEnabled||appStore.mirrorOnly||!connected||!route.selectedChatId||route.view!=='chat'}></wisp-composer>
+      <button id="newMessages" @click=${()=>conversation.scrollBottom()} class="new-messages" hidden></button>
+      <wisp-composer id="composer" .chatId=${route.selectedChatId} .blocked=${state.chatPreparing} @image-sent=${event=>followSentImage(event.detail)} .inert=${state.chatPreparing||Boolean(route.imageViewer)} ?hidden=${paused||!appStore.sendEnabled||appStore.mirrorOnly||!connected||!route.selectedChatId||route.view!=='chat'}></wisp-composer>
       <section id="imageViewer" class="image-viewer" role="region" aria-label="Image viewer" ?hidden=${paused||!route.imageViewer}>
         ${route.imageViewer?html`<div class="image-viewer-stage"><img src=${route.imageViewer.src} alt=${route.imageViewer.alt||'Image'}></div><p>${route.imageViewer.alt||''}</p>`:null}
       </section>
-      <wisp-connection id="connectionView" .source=${appStore} ?hidden=${!paused||connected}></wisp-connection>
+      <wisp-connection id="connectionView" @connection-reconnect=${reconnectWhatsApp} .source=${appStore} ?hidden=${!paused||connected}></wisp-connection>
     </main>
-    <div class="update-notice app-update-notice" ?hidden=${!appUpdateAvailable}><span role="status">Wisp app update ready.</span>
-      <button id="applyAppUpdate" type="button" ?disabled=${appUpdateApplying}>${appUpdateApplying?'Updating…':'Update now'}</button>
-      <button id="dismissAppUpdate" type="button" ?disabled=${appUpdateApplying}>Later</button>
-    </div>
-    <div id="updateNotice" class="update-notice" role="status" ?hidden=${appUpdateAvailable||!appStore.update?.available}>Update ${appStore.update?.latest} available <a href=${appStore.update?.url||'https://github.com/desirevolution/wisp/releases'} target="_blank" rel="noopener noreferrer">View release</a></div>
+    <div id="updateNotices" style="display:contents"></div>
     <wisp-chat-controls id="chatControls" @chat-controls-close=${()=>void closeChatControls()} @chat-search-open=${openChatSearch} @chat-action-complete=${e=>void completeChatAction(e.detail).catch(()=>showToast('Chat settings were saved, but the view could not refresh. Try again.'))}></wisp-chat-controls>
     <wisp-chat-search id="chatSearch"
       @chat-search-close=${closeChatSearch} @chat-search-result=${event=>openChatSearchHit(event.detail)}>
     </wisp-chat-search>
-    <wisp-settings id="settings" ?hidden=${!state.settingsOpen}></wisp-settings>
+    <wisp-settings id="settings"
+      @settings-close=${closeSettings} @settings-refresh=${resume}
+      @settings-reconnect=${()=>{closeSettings();reconnectWhatsApp()}}
+      @settings-unlink=${unlinkWhatsApp} @read-mode-change=${changeReadMode}
+      @follow-change=${e=>saveConfig({followNewMessages:e.detail}).catch(()=>showToast('Could not save setting.'))}
+      @push-toggle=${()=>pwa.togglePush().catch(err=>showToast(err?.message||'Could not update push notifications.'))}
+      @install-app=${()=>pwa.installApp()} ?hidden=${!state.settingsOpen}></wisp-settings>
     <div id="appToast" role="status" aria-live="polite" hidden></div>
   `,app);
-  wireShell();navigation?.updateActivePane();
+  conversation.wireMessageList($('#messages'));
+  const handle = $('#sidebarResize');
+  if (!handle.dataset.wired) {
+    handle.dataset.wired = 'true';
+    installSidebarResize(app, handle);
+  }
+  navigation.applyKeyboardSelection();
+  navigation.updateActivePane();
+  renderUpdateNotice();
   syncSettings();if(paused&&$('#newMessages'))$('#newMessages').hidden=true;
   if(connected&&!initialSetup){
     renderChatList();renderConversationHeader();
@@ -553,7 +589,17 @@ async function retryMedia(messageId){
     if(button?.isConnected){button.disabled=false;button.textContent='Retry'}
   }
 }
-function renderUpdateNotice(){renderShell({refreshMessages:false})}
+function renderUpdateNotice() {
+  const host = $('#updateNotices');
+  if (!host) return;
+  render(html`
+    <div class="update-notice app-update-notice" ?hidden=${!appUpdateAvailable}><span role="status">Wisp app update ready.</span>
+      <button id="applyAppUpdate" @click=${applyAppUpdate} type="button" ?disabled=${appUpdateApplying}>${appUpdateApplying?'Updating…':'Update now'}</button>
+      <button id="dismissAppUpdate" @click=${()=>pwa.dismissUpdate()} type="button" ?disabled=${appUpdateApplying}>Later</button>
+    </div>
+    <div id="updateNotice" class="update-notice" role="status" ?hidden=${appUpdateAvailable||!appStore.update?.available}>Update ${appStore.update?.latest} available <a href=${appStore.update?.url||'https://github.com/desirevolution/wisp/releases'} target="_blank" rel="noopener noreferrer">View release</a></div>
+  `, host);
+}
 async function followSentImage({chatId,messageId}){
   if(route.selectedChatId!==chatId||route.view!=='chat'||state.chatPreparing)return;
   const intent={chatId,messageId};imageScrollIntent=intent;
@@ -589,40 +635,58 @@ function openImageViewer(image,{history=true}={}){
   $('#back')?.focus({preventScroll:true});
 }
 function focusComposer(){if(state.chatPreparing||!appStore.sendEnabled||!route.selectedChatId||route.view!=='chat'||!isDesktop()||state.settingsOpen)return;state.activePane='right';state.keyboardNavActive=false;requestAnimationFrame(()=>{if(route.view!=='chat'||state.chatPreparing||state.chatPickerOpen||state.settingsOpen||route.imageViewer||$('#chatControls')?.mode||document.querySelector('dialog[open]'))return;$('#composer')?.focusInput();navigation?.updateKeyboardModeIndicator();navigation?.updateActivePane()})}
-function wireComposer(){const composer=$('#composer');if(!composer)return;composer.chatId=route.selectedChatId;composer.blocked=state.chatPreparing}
-function syncSettings(){const el=$('#settings');if(!el)return;el.version=appStore.version;el.releaseUpdate=appStore.update;el.status=appStore.connection;el.followNewMessages=appStore.followNewMessages;el.readMode=appStore.readMode;el.mirrorOnly=appStore.mirrorOnly;el.pushEnabled=appStore.device.pushEnabled;el.pushTestEnabled=Boolean(appStore.pushStatus?.test_enabled);el.pushSubscriptions=appStore.pushStatus?.subscriptions||0;el.installAvailable=Boolean(appStore.device.installPrompt);el.standalone=appStore.device.isStandalone}
-function renderSettings(){const el=$('#settings');if(!el)return;el.hidden=!state.settingsOpen;for(const node of app.querySelectorAll('.sidebar,.conversation,.sidebar-resize'))node.inert=state.settingsOpen;wireSettings(el);syncSettings()}
-function openSettings(){
- if(state.settingsOpen)return;
- viewHistory.openOverlay('settings');
- void reconcileUnread().then(()=>{syncSettings();renderUpdateNotice()}).catch(()=>{});settingsReturnFocus=document.activeElement;state.settingsOpen=true;renderSettings();requestAnimationFrame(()=>$('#settings')?.querySelector('.modal-head .icon-btn')?.focus())}
-function removeSettingsKeyHandler(){if(settingsKeyHandler){document.removeEventListener('keydown',settingsKeyHandler);settingsKeyHandler=null}}
-function closeSettings(){
- if(!state.settingsOpen)return;
- if(viewHistory.current().overlay==='settings')viewHistory.closeOverlay();
- removeSettingsKeyHandler();state.settingsOpen=false;if($('#settings'))$('#settings').confirmUnlink=false;renderSettings();requestAnimationFrame(()=>{if(settingsReturnFocus?.isConnected)settingsReturnFocus.focus();else $('#settingsBtn')?.focus();settingsReturnFocus=null;markVisibleChatRead()})}
 function reconnectWhatsApp(){appStore.connection={...appStore.connection,state:'reconnecting',qr:null,error:null};renderShell();apiJson('/api/whatsapp/reconnect',{method:'POST'}).catch(err=>{appStore.connection={...appStore.connection,state:'error',error:err.message||'Reconnect request failed.'};renderShell()})}
-function wireShell(){
-  conversation?.wireMessageList($('#messages'));navigation?.wireShell();
-  const once=(id,event,handler)=>{const el=$(id);if(el&&!el.dataset.shellWired){el.addEventListener(event,handler);el.dataset.shellWired='true'}};
-  once('#back','click',()=>{if(route.view==='gallery'&&!route.imageViewer){if(!viewHistory.closeGallery())returnFromGallery();return}backToSelection()});
-  once('#messages','message-notice',event=>showToast(event.detail.message,event.detail.kind));
-  once('#composer','image-sent',event=>followSentImage(event.detail));
-  const messages=$('#messages');if(messages&&!messages.dataset.imageWired){messages.dataset.imageWired='true';messages.addEventListener('outbox-preview-ready',e=>sessionOutbox.completePreview(e.detail.id));messages.addEventListener('outbox-retry',event=>{if(appStore.connection.state==='connected'&&appStore.sendEnabled&&!appStore.mirrorOnly)void sessionOutbox.retry(event.detail.id)});messages.addEventListener('image-open',event=>openImageViewer(event.detail));for(const event of ['animationend','animationcancel'])messages.addEventListener(event,e=>{if(e.target===messages&&e.animationName==='chat-message-enter')app.classList.remove('chat-revealing')})}
-  once('#settingsBtn','click',openSettings);
-  once('#applyAppUpdate','click',()=>{
-    if(sessionDrafts.hasUnpersistedImages()&&!window.confirm('Reload Wisp and discard unsent image drafts?'))return;
-    pwa.applyUpdate();
-  });
-  once('#dismissAppUpdate','click',()=>pwa.dismissUpdate());
-  once('#newMessages','click',()=>conversation.scrollBottom());
-  once('#mediaBtn','click',()=>{rememberPosition();$('#messages')?.closePanel(false);$('#composer')?.closePicker();return gallery.open('media')});
-  once('#connectionView','connection-reconnect',reconnectWhatsApp);
-  const handle=$('#sidebarResize');if(handle&&!handle.dataset.wired){handle.dataset.wired='true';installSidebarResize(app,handle)}
-  wireSettings($('#settings'));wireComposer();
+function goBack() {
+  if (route.view === 'gallery' && !route.imageViewer) {
+    if (!viewHistory.closeGallery()) returnFromGallery();
+    return;
+  }
+  backToSelection();
 }
-function installSettingsKeys(){removeSettingsKeyHandler();if(!state.settingsOpen)return;settingsKeyHandler=e=>{if(e.key==='Escape'){e.preventDefault();closeSettings()}};document.addEventListener('keydown',settingsKeyHandler)}
-function wireSettings(el=$('#settings')){if(!el)return;if(el.dataset.wired){if(state.settingsOpen)installSettingsKeys();return};el.dataset.wired='true';installSettingsKeys();el.addEventListener('settings-close',()=>closeSettings());el.addEventListener('follow-change',e=>{saveConfig({followNewMessages:e.detail}).catch(()=>showToast('Could not save setting.'))});el.addEventListener('read-mode-change',async e=>{el.readModeBusy=true;try{await saveConfig({readMode:e.detail})}catch{syncSettings();showToast('Could not save read setting.')}finally{el.readModeBusy=false}});el.addEventListener('settings-refresh',resume);el.addEventListener('settings-reconnect',()=>{closeSettings();reconnectWhatsApp()});el.addEventListener('settings-unlink',async()=>{closeSettings();stopSending();chatRequests.cancel();hadConnection=false;messages.leave(route.selectedChatId);route.selectedChatId=null;appStore.connection={...appStore.connection,state:'disconnecting',qr:null,error:null};renderShell();try{await apiJson('/api/whatsapp/logout',{method:'POST'});resetAccount()}catch{appStore.connection={...appStore.connection,state:'error',error:'Could not unlink WhatsApp.'};renderShell()}});el.addEventListener('push-toggle',()=>pwa.togglePush().catch(err=>showToast(err?.message||'Could not update push notifications.')));el.addEventListener('install-app',()=>pwa.installApp())}
+function openMedia() {
+  rememberPosition();
+  $('#messages')?.closePanel(false);
+  $('#composer')?.closePicker();
+  return gallery.open('media');
+}
+function finishChatEntrance(event) {
+  if (event.target === event.currentTarget && event.animationName === 'chat-message-enter') {
+    app.classList.remove('chat-revealing');
+  }
+}
+function retryOutbox(event) {
+  if (appStore.connection.state === 'connected' && appStore.sendEnabled && !appStore.mirrorOnly) {
+    void sessionOutbox.retry(event.detail.id);
+  }
+}
+function applyAppUpdate() {
+  if (sessionDrafts.hasUnpersistedImages() && !window.confirm('Reload Wisp and discard unsent image drafts?')) return;
+  pwa.applyUpdate();
+}
+async function changeReadMode(event) {
+  const el = event.currentTarget;
+  el.readModeBusy = true;
+  try { await saveConfig({readMode:event.detail}); }
+  catch { syncSettings(); showToast('Could not save read setting.'); }
+  finally { el.readModeBusy = false; }
+}
+async function unlinkWhatsApp() {
+  closeSettings();
+  stopSending();
+  chatRequests.cancel();
+  hadConnection = false;
+  messages.leave(route.selectedChatId);
+  route.selectedChatId = null;
+  appStore.connection = {...appStore.connection,state:'disconnecting',qr:null,error:null};
+  renderShell();
+  try {
+    await apiJson('/api/whatsapp/logout',{method:'POST'});
+    resetAccount();
+  } catch {
+    appStore.connection = {...appStore.connection,state:'error',error:'Could not unlink WhatsApp.'};
+    renderShell();
+  }
+}
 
 async function handleLaunchTarget(){
   if(!account||leaving)return;
@@ -674,7 +738,7 @@ function observeOutbox(){sessionOutbox.subscribe(({type,entry})=>{
   void conversation.renderMessages().then(()=>{if(route.selectedChatId!==chat||route.view!=='chat')return;if(type==='enqueued'||bottom)conversation.scrollBottom({initial:true,force:true});else conversation.restoreScrollAnchor(anchor)});
 })}
 navigation.installGlobalListeners();
-pwa=createPwaService({store:appStore,apiJson,onStateChange:()=>{if(state.settingsOpen)renderSettings()},onError:message=>showToast(message),
+pwa=createPwaService({store:appStore,apiJson,onStateChange:()=>{if(state.settingsOpen)syncSettings()},onError:message=>showToast(message),
  onUpdateChange:(available,applying)=>{
    if(appUpdateAvailable===available&&appUpdateApplying===applying)return;
    appUpdateAvailable=available;appUpdateApplying=applying;renderUpdateNotice();
@@ -694,7 +758,7 @@ const synchronize=createSync(async()=>{
   if(status.whatsapp.state==='connected')appStore.connection={state:'error',error:'Account identity unavailable.'};
   renderShell();return;
  }
- for(const p of status.chat_states??[])applyChatState(p);
+ applyChatStates(status.chat_states ?? []);
  const [config,chats]=await Promise.all([apiJson('/api/config',{retry:false}),apiJson('/api/chats',{retry:false})]);
  if(leaving||epoch!==connectionEpoch)return;
  if(version===liveVersion){applyConfig(config);chatStore.replace(chats)}

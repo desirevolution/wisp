@@ -122,43 +122,29 @@ export function createNavigation({ app, state, route, appStore, chatStore, selec
     focusComposer();
   }
 
-  function wireChatList() {
-    const list = $('#chatList');
-    if (!list) return;
-    if (!list.dataset.wired) {
-      list.dataset.wired = 'true';
-      list.addEventListener('chat-open', event => {
-        const { id, fromSearch } = event.detail;
-        state.keyboardSelection = `chat:${id}`;
-        void (fromSearch?openSearchChat(id):selectChat(id)).catch(()=>onError('Could not open chat.'));
-      });
-      list.addEventListener('message-open', event => {
-        const { chatId, messageId } = event.detail;
-        state.keyboardSelection = `message:${messageId}`;
-        void openSearchMessage(chatId, messageId).catch(()=>onError('Could not open message.'));
-      });
-    }
-    renderChatList();
-    applyKeyboardSelection();
+  function onChatOpen({detail: {id, fromSearch}}) {
+    state.keyboardSelection = `chat:${id}`;
+    void (fromSearch ? openSearchChat(id) : selectChat(id)).catch(() => onError('Could not open chat.'));
   }
 
-  function wireShell() {
-    const search = $('#search');
-    if(search&&!search.dataset.wired){search.dataset.wired='true';
-    search.addEventListener('focus', () => {
-      state.activePane = 'left';
-      state.keyboardNavActive = false;
-      applyKeyboardSelection();
-      updateActivePane();
-    });
-    search?.addEventListener('input', event => {
-      state.filter = event.target.value;state.searchError='';searchRequest.cancel();
-      clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => void doSearch(), 180);
-    });
-    }
-    wireChatList();
+  function onMessageOpen({detail: {chatId, messageId}}) {
+    state.keyboardSelection = `message:${messageId}`;
+    void openSearchMessage(chatId, messageId).catch(() => onError('Could not open message.'));
+  }
+
+  function onSearchFocus() {
+    state.activePane = 'left';
+    state.keyboardNavActive = false;
+    applyKeyboardSelection();
     updateActivePane();
+  }
+
+  function onSearchInput(event) {
+    state.filter = event.target.value;
+    state.searchError = '';
+    searchRequest.cancel();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => void doSearch(), 180);
   }
 
   function installGlobalListeners() {
@@ -218,7 +204,8 @@ export function createNavigation({ app, state, route, appStore, chatStore, selec
   return {
     renderChatList,
     clearSearch,
-    wireShell,
+    onChatOpen, onMessageOpen, onSearchFocus, onSearchInput,
+    applyKeyboardSelection,
     installGlobalListeners,
     updateActivePane,
     updateKeyboardModeIndicator,
