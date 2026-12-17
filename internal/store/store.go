@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS read_sync_confirmed(
  mode TEXT NOT NULL, message_id TEXT NOT NULL, through_sequence INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS read_sync_jobs(id INTEGER PRIMARY KEY AUTOINCREMENT,chat_id TEXT NOT NULL,mode TEXT NOT NULL,payload TEXT NOT NULL,FOREIGN KEY(chat_id) REFERENCES chats(id) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS read_sync_jobs_chat ON read_sync_jobs(chat_id);
 CREATE TABLE IF NOT EXISTS push_subscriptions(endpoint TEXT PRIMARY KEY,subscription_json TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
 `)
 	if e != nil {

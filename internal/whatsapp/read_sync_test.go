@@ -351,3 +351,57 @@ func TestReadSyncRotateBlockedBatch(t *testing.T) {
 		t.Fatalf("calls: %v", f.calls)
 	}
 }
+
+func TestInvalidReadPayloadIsolatedUntilRepair(t *testing.T) {
+	s := mentionService(t)
+	f := &fakeReadTransport{}
+	s.readTransport = f
+	if err := s.SetReadMode(store.ReadModeSelf); err != nil {
+		t.Fatal(err)
+	}
+	enqueue := func(chat, id string, seq int64) {
+		t.Helper()
+		if _, err := s.store.SaveLive(model.Message{ID: id, WhatsAppID: id, ChatID: chat, SenderID: &chat, Timestamp: seq, Type: "chat"}, "C", "private"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.store.MarkChatReadThrough(chat, seq, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const a, b = "123@s.whatsapp.net", "456@s.whatsapp.net"
+	enqueue(a, "first", 1)
+	var original string
+	if err := s.store.DB.QueryRow("SELECT payload FROM read_sync_jobs WHERE id=1").Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	set := func(payload string) {
+		t.Helper()
+		if _, err := s.store.DB.Exec("UPDATE read_sync_jobs SET payload=? WHERE id=1", payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("{")
+	enqueue(a, "second", 2)
+	enqueue(b, "other", 1)
+	s.flushReadSync(context.Background())
+	s.flushReadSync(context.Background())
+	if len(f.calls) != 1 || f.calls[0].chat.String() != b || s.readBackoff[1] == nil {
+		t.Fatalf("calls=%v backoff=%v", f.calls, s.readBackoff)
+	}
+	for _, bad := range []string{"{", "null", "[]", "[{}]", `[{"id":"a","chat":"b"},42]`} {
+		set(bad)
+		jobs, err := s.store.ReadSyncJobs()
+		if err != nil || len(jobs) != 2 || !jobs[0].InvalidPayload || len(jobs[0].Messages) != 0 || jobs[1].InvalidPayload {
+			t.Fatalf("payload %q: jobs=%v err=%v", bad, jobs, err)
+		}
+	}
+	set(original)
+	delete(s.readBackoff, 1)
+	s.flushReadSync(context.Background())
+	if len(f.calls) != 3 || f.calls[1].ids[0] != "first" || f.calls[2].ids[0] != "second" {
+		t.Fatalf("order after repair: %v", f.calls)
+	}
+	if jobs, err := s.store.ReadSyncJobs(); err != nil || len(jobs) != 0 {
+		t.Fatal(jobs, err)
+	}
+}

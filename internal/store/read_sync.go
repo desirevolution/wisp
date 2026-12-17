@@ -38,9 +38,10 @@ type ReadSyncMessage struct {
 	Timestamp   int64  `json:"timestamp"`
 }
 type ReadSyncJob struct {
-	ID         int64
-	Chat, Mode string
-	Messages   []ReadSyncMessage
+	ID             int64
+	Chat, Mode     string
+	Messages       []ReadSyncMessage
+	InvalidPayload bool
 }
 
 func queueReadSync(tx *sql.Tx, chat string, after, through int64, lastID string) error {
@@ -91,7 +92,10 @@ func queueReadSync(tx *sql.Tx, chat string, after, through int64, lastID string)
 			return err
 		}
 		var found int
-		err = tx.QueryRow(`SELECT 1 FROM read_sync_jobs WHERE chat_id=? AND mode=? AND json_extract(payload,'$[#-1].boundary')=1 AND json_extract(payload,'$[#-1].id')=? AND COALESCE(json_extract(payload,'$[#-1].through'),0)=? LIMIT 1`, chat, mode, boundary.ID, through).Scan(&found)
+		err = tx.QueryRow(`SELECT 1 FROM read_sync_jobs WHERE chat_id=? AND mode=?
+ AND CASE WHEN json_valid(payload) THEN
+ json_extract(payload,'$[#-1].boundary')=1 AND json_extract(payload,'$[#-1].id')=? AND COALESCE(json_extract(payload,'$[#-1].through'),0)=?
+ ELSE 0 END LIMIT 1`, chat, mode, boundary.ID, through).Scan(&found)
 		if err == nil {
 			return nil
 		}
@@ -179,13 +183,25 @@ const ReadSyncBatchSize = 100
 // ReadSyncBatch takes one job per chat before taking second jobs. Rotate
 // within each round so even a full batch of blocked chats cannot monopolize it.
 func (s *Store) ReadSyncBatch(after int64) ([]ReadSyncJob, error) {
-	rows, err := s.DB.Query(`WITH ranked AS (
+	// Probe at most one batch plus one entry, without reading payloads.
+	// If everything fits, FIFO preserves per-chat order without a window sort.
+	var backlog bool
+	if err := s.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM read_sync_jobs LIMIT 1 OFFSET ?)`, ReadSyncBatchSize).Scan(&backlog); err != nil {
+		return nil, err
+	}
+	query := `SELECT id,chat_id,mode,payload FROM read_sync_jobs ORDER BY id LIMIT ?`
+	args := []any{ReadSyncBatchSize}
+	if backlog {
+		query = `WITH ranked AS (
  SELECT id, row_number() OVER (PARTITION BY chat_id ORDER BY id) AS turn FROM read_sync_jobs
 ), batch AS (
  SELECT id,turn FROM ranked ORDER BY turn,id <= ?,id LIMIT ?
 )
 SELECT j.id,j.chat_id,j.mode,j.payload FROM batch b JOIN read_sync_jobs j ON j.id=b.id
-ORDER BY b.turn,b.id <= ?,b.id`, after, ReadSyncBatchSize, after)
+ORDER BY b.turn,b.id <= ?,b.id`
+		args = []any{after, ReadSyncBatchSize, after}
+	}
+	rows, err := s.DB.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -197,8 +213,17 @@ ORDER BY b.turn,b.id <= ?,b.id`, after, ReadSyncBatchSize, after)
 		if err = rows.Scan(&j.ID, &j.Chat, &j.Mode, &raw); err != nil {
 			return nil, err
 		}
-		if err = json.Unmarshal([]byte(raw), &j.Messages); err != nil {
-			return nil, err
+		// Keep the job in its original position. A broken entry must block
+		// only its own chat, and a partial decode must never reach the transport.
+		j.InvalidPayload = json.Unmarshal([]byte(raw), &j.Messages) != nil || len(j.Messages) == 0
+		for _, m := range j.Messages {
+			if m.ID == "" || m.Chat == "" {
+				j.InvalidPayload = true
+				break
+			}
+		}
+		if j.InvalidPayload {
+			j.Messages = nil
 		}
 		jobs = append(jobs, j)
 	}

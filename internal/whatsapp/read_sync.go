@@ -122,6 +122,12 @@ func (s *Service) flushReadSync(ctx context.Context) {
 			failedChats[job.Chat] = true
 			continue
 		}
+		if job.InvalidPayload {
+			delay := s.recordReadSyncFailure(job.ID)
+			log.Printf("[read-sync] event=invalid_payload job=%d retry_in=%s", job.ID, delay)
+			failedChats[job.Chat] = true
+			continue
+		}
 		sent, sendErr := s.sendQueuedRead(ctx, transport, job)
 		err = sendErr
 		if err != nil {
