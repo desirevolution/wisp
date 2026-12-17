@@ -49,7 +49,7 @@ func (s *Service) finishMediaRetry(id string, a *mediaRetryAttempt) {
 	}
 }
 func (s *Service) failMediaRetry(id string, err error) {
-	_ = s.store.MediaFailed(id, err)
+	s.recordMediaFailure(id, err)
 	log.Printf("[media-retry] failed message=%s: %v\n", id, err)
 	if row, e := s.store.MediaByMessage(id); e == nil {
 		s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": id, "chatId": row.ChatID, "status": "failed"}})
@@ -174,7 +174,7 @@ func (s *Service) onMediaRetry(evt *events.MediaRetry) {
 		s.finishMediaRetry(id, a)
 		return
 	}
-	go s.completeMediaRetry(id, a, data)
+	s.scheduleMedia(func() { s.completeMediaRetry(id, a, data) })
 }
 func (s *Service) completeMediaRetry(id string, a *mediaRetryAttempt, data *waMmsRetry.MediaRetryNotification) {
 	defer s.finishMediaRetry(id, a)

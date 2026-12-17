@@ -531,13 +531,17 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if f == nil {
-		if err := s.wa.EnsureMedia(row.MessageID); err != nil {
-			log.Printf("[media] lazy fetch failed id=%s message=%s: %v\n", row.ID, row.MessageID, err)
-			jsonOut(w, 409, map[string]string{"error": err.Error()})
+		ready, fetchErr := s.wa.EnsureMediaContext(r.Context(), row.MessageID)
+		if r.Context().Err() != nil {
 			return
 		}
-		row, err = s.st.Media(id)
-		if err != nil || row.Status != "ready" || !row.Path.Valid {
+		if fetchErr != nil {
+			log.Printf("[media] lazy fetch failed id=%s message=%s: %v\n", row.ID, row.MessageID, fetchErr)
+			jsonOut(w, 409, map[string]string{"error": fetchErr.Error()})
+			return
+		}
+		row = ready
+		if row.ID != id || row.Status != "ready" || !row.Path.Valid {
 			jsonOut(w, 404, map[string]string{"error": "Media not found after fetch"})
 			return
 		}

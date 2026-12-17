@@ -164,3 +164,94 @@ func TestRetryFallbackSharesFetch(t *testing.T) {
 		t.Fatalf("downloads=%d receipts=%d", g.downloads, g.requests)
 	}
 }
+
+func TestMediaCancelledWaiterKeepsSharedResult(t *testing.T) {
+	s, _, d := mediaTestService(t)
+	s.rememberMedia("m", d)
+	g := &gatedDownload{gate: make(chan struct{}), started: make(chan struct{}, 1)}
+	s.mediaIO = g
+	release := sync.OnceFunc(func() { close(g.gate) })
+	defer release()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { _, err := s.EnsureMediaContext(ctx, "m"); result <- err }()
+	select {
+	case <-g.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("download did not start")
+	}
+	shared := s.queueMedia("m")
+	cancel()
+	select {
+	case err := <-result:
+		if err != context.Canceled {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancelled caller still waiting")
+	}
+	release()
+	select {
+	case <-shared.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shared download did not finish")
+	}
+	if shared.err != nil || shared.row == nil || shared.row.Status != "ready" || !shared.row.Path.Valid || g.downloads != 1 {
+		t.Fatal(shared.err, shared.row, g.downloads)
+	}
+}
+
+func TestMediaQueueBoundsWorkersAndDrains(t *testing.T) {
+	s := mentionService(t)
+	const count = 100
+	started := make(chan struct{}, count)
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	completed := make(chan int, count)
+	for i := range count {
+		s.scheduleMedia(func() { started <- struct{}{}; <-gate; completed <- i })
+	}
+	for range 3 {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("missing worker")
+		}
+	}
+	s.mediaFetchMu.Lock()
+	workers, queued := s.mediaWorkers, len(s.mediaQueue)
+	s.mediaFetchMu.Unlock()
+	if workers != 3 || queued != count-3 {
+		t.Fatalf("workers=%d queued=%d", workers, queued)
+	}
+	release()
+	deadline := time.After(2 * time.Second)
+	seen := map[int]bool{}
+	for range count {
+		select {
+		case i := <-completed:
+			if seen[i] {
+				t.Fatal("duplicate", i)
+			}
+			seen[i] = true
+		case <-deadline:
+			t.Fatal("lost tasks", len(seen))
+		}
+	}
+}
+
+func TestMediaCancelledBeforeEnqueue(t *testing.T) {
+	s := mentionService(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.EnsureMediaContext(ctx, "m"); err != context.Canceled {
+		t.Fatal(err)
+	}
+	s.mediaFetchMu.Lock()
+	defer s.mediaFetchMu.Unlock()
+	if len(s.mediaFetchJobs) != 0 || s.mediaWorkers != 0 {
+		t.Fatal("unexpected work")
+	}
+}

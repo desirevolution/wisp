@@ -18,7 +18,6 @@ import (
 	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 	"log"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -67,6 +66,8 @@ type Service struct {
 	backgroundSlots        chan struct{}
 	mediaFetchMu           sync.Mutex
 	mediaFetchJobs         map[string]*mediaFetchJob
+	mediaQueue             []func()
+	mediaWorkers           int
 	mediaRecent            map[string]recentMedia
 	mediaRetryPending      map[string]*mediaRetryAttempt
 	mediaIO                mediaTransport
@@ -453,8 +454,12 @@ func (s *Service) onMessage(e *events.Message) {
 	}
 	var mediaDownload whatsmeow.DownloadableMessage
 	if m.HasMedia != 0 {
-		if raw, err := proto.Marshal(e.Message); err == nil {
-			_ = s.store.SaveMediaPayload(m.ID, raw)
+		raw, err := proto.Marshal(e.Message)
+		if err == nil {
+			err = s.store.SaveMediaPayload(m.ID, raw)
+		}
+		if err != nil {
+			log.Printf("[media] save descriptor message=%s: %v", m.ID, err)
 		}
 		if dl := downloadable(e.Message); dl != nil {
 			s.rememberMedia(m.ID, dl)
@@ -462,7 +467,7 @@ func (s *Service) onMessage(e *events.Message) {
 		} else {
 			log.Printf("[media] metadata unavailable message=%s\n", m.ID)
 			err := fmt.Errorf("media metadata unavailable")
-			_ = s.store.MediaFailed(m.ID, err)
+			s.recordMediaFailure(m.ID, err)
 		}
 	}
 	_ = s.store.AddAlias(originalChat.String(), chat.String(), jidKind(originalChat))
@@ -491,7 +496,7 @@ func (s *Service) onMessage(e *events.Message) {
 		s.publishLiveMessage(m)
 	}
 	if mediaDownload != nil {
-		go s.EnsureMedia(m.ID)
+		s.queueMedia(m.ID)
 	}
 }
 
@@ -1326,10 +1331,7 @@ func downloadableToMessage(dl whatsmeow.DownloadableMessage) *waE2E.Message {
 	}
 }
 
-func (s *Service) downloadMedia(messageID, chatID string, dl whatsmeow.DownloadableMessage) {
-	s.downloadMediaAttempt(messageID, chatID, dl, true)
-}
-func (s *Service) downloadMediaAttempt(messageID, chatID string, dl whatsmeow.DownloadableMessage, allowRetry bool) {
+func (s *Service) downloadMediaAttempt(messageID, chatID string, dl whatsmeow.DownloadableMessage, allowRetry bool) (*store.MediaRow, error) {
 	mimeType, filename := mediaMeta(dl)
 	path, size, err := s.downloadToCache(messageID, dl, mimeType, filename)
 	if err != nil {
@@ -1341,15 +1343,15 @@ func (s *Service) downloadMediaAttempt(messageID, chatID string, dl whatsmeow.Do
 			errors.Is(err, whatsmeow.ErrInvalidMediaSHA256) ||
 			errors.Is(err, whatsmeow.ErrInvalidMediaHMAC) {
 			if allowRetry && s.requestMediaRetry(messageID, dl) {
-				return
+				return s.mediaFetchResult(messageID)
 			}
 		}
 		if !allowRetry {
 			log.Printf("[media-retry] final_failure message=%s stage=refreshed_download automatic_retry=false key_bytes=%d enc_hash_bytes=%d plain_hash_bytes=%d\n", messageID, len(dl.GetMediaKey()), len(dl.GetFileEncSHA256()), len(dl.GetFileSHA256()))
 		}
-		_ = s.store.MediaFailed(messageID, err)
+		s.recordMediaFailure(messageID, err)
 		s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": messageID, "chatId": chatID, "status": "failed"}})
-		return
+		return nil, err
 	}
 	if filename == "" {
 		filename = filepath.Base(path)
@@ -1357,11 +1359,17 @@ func (s *Service) downloadMediaAttempt(messageID, chatID string, dl whatsmeow.Do
 	row, err := s.store.MediaReady(messageID, mimeType, filename, path, size)
 	if err != nil {
 		log.Printf("[media] database update failed message=%s: %v\n", messageID, err)
-		_ = s.store.MediaFailed(messageID, err)
+		s.recordMediaFailure(messageID, err)
 		s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": messageID, "chatId": chatID, "status": "failed"}})
-		return
+		return nil, err
 	}
 	s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": messageID, "chatId": chatID, "media": row}})
+	return row, nil
+}
+func (s *Service) recordMediaFailure(id string, cause error) {
+	if err := s.store.MediaFailed(id, cause); err != nil {
+		log.Printf("[media] save failure message=%s: %v", id, err)
+	}
 }
 func (s *Service) mediaDownloadable(messageID string) (whatsmeow.DownloadableMessage, error) {
 	s.mediaMu.Lock()
@@ -1383,116 +1391,4 @@ func (s *Service) mediaDownloadable(messageID string) (whatsmeow.DownloadableMes
 		}
 	}
 	return nil, fmt.Errorf("media metadata is unavailable; reload older history to make it fetchable")
-}
-
-// EnsureMedia performs a lazy fetch for historical media. The GET handler calls
-// this synchronously so the same HTTP request can return the newly cached file.
-// Concurrent requests for the same object share one download instead of every
-// fetch waiting behind a single mutex.
-func (s *Service) EnsureMedia(messageID string) error {
-	job, leader := s.beginMediaFetch(messageID)
-	if leader {
-		s.finishMediaFetch(messageID, job, s.fetchMedia(messageID))
-	}
-	<-job.done
-	return job.err
-}
-
-// mediaFetchJob lets concurrent EnsureMedia callers share one download.
-type mediaFetchJob struct {
-	done chan struct{}
-	err  error
-}
-
-func (s *Service) beginMediaFetch(messageID string) (*mediaFetchJob, bool) {
-	s.mediaFetchMu.Lock()
-	defer s.mediaFetchMu.Unlock()
-	if s.mediaFetchJobs == nil {
-		s.mediaFetchJobs = make(map[string]*mediaFetchJob)
-	}
-	if job, ok := s.mediaFetchJobs[messageID]; ok {
-		return job, false
-	}
-	job := &mediaFetchJob{done: make(chan struct{})}
-	s.mediaFetchJobs[messageID] = job
-	return job, true
-}
-
-func (s *Service) finishMediaFetch(messageID string, job *mediaFetchJob, err error) {
-	s.mediaFetchMu.Lock()
-	defer s.mediaFetchMu.Unlock()
-	delete(s.mediaFetchJobs, messageID)
-	job.err = err
-	close(job.done)
-}
-
-func (s *Service) fetchMedia(messageID string) error {
-	if s.mediaRetryActive(messageID) {
-		return fmt.Errorf("waiting for WhatsApp media retry")
-	}
-	row, err := s.store.MediaByMessage(messageID)
-	if err != nil {
-		return err
-	}
-	if row.Status == "ready" && row.Path.Valid {
-		if _, err := os.Stat(row.Path.String); err == nil {
-			return nil
-		}
-	}
-
-	dl, err := s.mediaDownloadable(messageID)
-	if err != nil {
-		return err
-	}
-
-	s.downloadMedia(messageID, row.ChatID, dl)
-	return s.mediaFetchResult(messageID)
-}
-func (s *Service) mediaFetchResult(messageID string) error {
-	row, err := s.store.MediaByMessage(messageID)
-	if err != nil {
-		return err
-	}
-	if row.Status != "ready" || !row.Path.Valid {
-		if row.Error.Valid && row.Error.String != "" {
-			return fmt.Errorf("%s", row.Error.String)
-		}
-		return fmt.Errorf("media download did not become ready")
-	}
-	return nil
-}
-
-func (s *Service) RetryMedia(messageID string) error {
-	job, leader := s.beginMediaFetch(messageID)
-	if !leader {
-		return nil
-	}
-	// The pending receipt guards the asynchronous refresh. If sending it
-	// fails, keep ownership until the fallback download has finished.
-	if s.mediaRetryActive(messageID) {
-		s.finishMediaFetch(messageID, job, fmt.Errorf("waiting for WhatsApp media retry"))
-		return nil
-	}
-	dl, err := s.mediaDownloadable(messageID)
-	if err == nil {
-		err = s.store.MediaPending(messageID)
-	}
-	if err != nil {
-		s.finishMediaFetch(messageID, job, err)
-		return err
-	}
-	if s.requestMediaRetry(messageID, dl) {
-		s.finishMediaFetch(messageID, job, s.mediaFetchResult(messageID))
-		return nil
-	}
-	row, err := s.store.MediaByMessage(messageID)
-	if err != nil {
-		s.finishMediaFetch(messageID, job, err)
-		return err
-	}
-	go func() {
-		s.downloadMediaAttempt(messageID, row.ChatID, dl, false)
-		s.finishMediaFetch(messageID, job, s.mediaFetchResult(messageID))
-	}()
-	return nil
 }
