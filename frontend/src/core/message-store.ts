@@ -30,6 +30,14 @@ class Timeline extends Store {
     this.#sorted = undefined;
     this.notify();
   }
+  // Only prune rows present when the request started. Live arrivals may be newer.
+  rebuild(rows: readonly Message[], baseline: readonly string[]) {
+    const keep = new Set(rows.map((row) => row.id));
+    for (const id of baseline) if (!keep.has(id)) this.byId.delete(id);
+    this.hasOlder = true;
+    this.changed();
+  }
+
   trim(limit: number) {
     if (this.byId.size <= limit) return;
     for (const row of this.rows.slice(0, -limit)) this.byId.delete(row.id);

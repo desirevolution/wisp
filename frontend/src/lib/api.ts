@@ -65,6 +65,10 @@ function pause(signal?: AbortSignal | null) {
   });
 }
 
+export function messageContextPath(chat: string, id: string) {
+  return `/api/chats/${encodeURIComponent(chat)}/messages/${encodeURIComponent(id)}/context`;
+}
+
 export async function apiJson<T = unknown>(url: string, options: Options = {}): Promise<T> {
   const { signal: caller, timeoutMs = 90000, retry = true, ...init } = options;
   const canRetry =

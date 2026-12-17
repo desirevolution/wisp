@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {collectRange,createSync,createReadReconciler,createChatRefresh} from '../frontend/src/services/sync.ts';
-import {ApiError} from '../frontend/src/lib/api.ts';
+import {collectRange,syncMessageChanges,createSync,createReadReconciler,createChatRefresh} from '../frontend/src/services/sync.ts';
+import {ApiError,messageContextPath} from '../frontend/src/lib/api.ts';
 import {MessageStore} from '../frontend/src/core/message-store.ts';
 const row=n=>({id:String(n).padStart(3,'0'),chat_id:'a',timestamp:42});
 test('short pages with equal timestamps and a live row inside a gap',async()=>{
@@ -119,4 +119,55 @@ test('a failed chat refresh does not cancel queued or future requests',async()=>
  await Promise.all([failed,refresh()]);
  await refresh();
  assert.equal(calls,3);
+});
+
+test('context URLs encode the chat and message independently',()=>{
+ assert.equal(messageContextPath('a/b@g.us','id ?#%'),'/api/chats/a%2Fb%40g.us/messages/id%20%3F%23%25/context');
+});
+
+test('reconnect batches loaded IDs and includes only same-chat quotes in edit requests',async()=>{
+ const store=new MessageStore(),timeline=store.open('a');
+ const rows=Array.from({length:201},(_,i)=>row(i+1));
+ rows[0].reply={message_id:'older'};
+ rows[1].reply={message_id:'older',chat_id:'a'};
+ rows[2].reply={message_id:'foreign',chat_id:'b'};
+ store.merge('a',rows);
+ const requests=[],edits=[];
+ const {signal}=new AbortController();
+ const done=await syncMessageChanges('a',store,edit=>edits.push(edit.message_id),signal,async(path,options)=>{
+  assert.equal(options.signal,signal);
+  assert.equal(options.retry,false);
+  const url=new URL(path,'https://example.test');
+  const ids=url.searchParams.getAll('message_id');
+  const kind=url.pathname.split('/').at(-1);
+  requests.push([kind,ids]);
+  if(kind==='deletions')return [{chat_id:'a',message_id:'001'}];
+  if(kind==='reactions')return ids.includes('201')?[{chat_id:'a',message_id:'201',version:7,reactions:[]}]:[];
+  return ids.map(message_id=>({message_id}));
+ });
+ assert.equal(done,true);
+ assert.deepEqual(requests.map(([kind,ids])=>[kind,ids.length]),[
+  ['deletions',0],['reactions',200],['reactions',1],['edits',200],['edits',2],
+ ]);
+ assert.equal(timeline.byId.get('001').deleted,true);
+ assert.equal(timeline.byId.get('201').reaction_version,7);
+ assert.deepEqual(edits,[...new Set(rows.flatMap(r=>r.id==='001'?[r.id,'older']:[r.id]))]);
+});
+
+test('late responses cannot change a reopened timeline or continue the old batch',async()=>{
+ for(const phase of ['deletions','reactions','edits']){
+  const store=new MessageStore();
+  store.open('a');store.merge('a',[row(1)]);
+  const calls=[];
+  const result=await syncMessageChanges('a',store,()=>assert.fail('stale edit'),new AbortController().signal,async path=>{
+   const kind=path.split('?')[0].split('/').at(-1);
+   calls.push(kind);
+   if(kind!==phase)return [];
+   store.open('a',true);store.merge('a',[row(1)]);
+   return [{chat_id:'a',message_id:'001',version:3,reactions:[]}];
+  });
+  assert.equal(result,false);
+  assert.equal(calls.at(-1),phase);
+  assert.deepEqual(store.get('a').rows,[row(1)]);
+ }
 });

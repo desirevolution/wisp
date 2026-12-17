@@ -1,6 +1,7 @@
 import { compareMessages } from '../core/message-order.ts';
-import { ApiError } from '../lib/api.ts';
-import type { MessageRow } from '../lib/api-types.ts';
+import type { MessageStore } from '../core/message-store.ts';
+import { ApiError, apiJson } from '../lib/api.ts';
+import type { MessageRow, ServerEvents } from '../lib/api-types.ts';
 
 type Page = (path: string) => Promise<MessageRow[] | null>;
 export async function collectRange(
@@ -31,6 +32,51 @@ export async function collectRange(
   }
   if (!rows.has(boundary)) return { rows: latest, rebuild: true };
   return { rows: [...rows.values()].sort(compareMessages), rebuild: false };
+}
+
+// A reconnect can span many loaded pages. Apply each response only to the
+// session that requested it, including when a chat is closed and reopened.
+export async function syncMessageChanges(
+  chat: string,
+  messages: MessageStore,
+  applyEdit: (edit: ServerEvents['edit']) => void,
+  signal: AbortSignal,
+  get = apiJson,
+) {
+  const timeline = messages.get(chat);
+  if (!timeline?.byId.size || signal.aborted) return false;
+  const current = () => !signal.aborted && messages.get(chat) === timeline;
+  const path = `/api/chats/${encodeURIComponent(chat)}`;
+  const options = { signal, retry: false };
+  const deletions = await get<ServerEvents['deletion'][]>(`${path}/deletions`, options);
+  if (!current()) return false;
+  for (const d of deletions ?? []) messages.change(d.chat_id, d.message_id, { deleted: true });
+
+  async function batches<T>(kind: string, ids: string[], apply: (data: T) => void) {
+    for (let i = 0; i < ids.length; i += 200) {
+      const query = new URLSearchParams();
+      for (const id of ids.slice(i, i + 200)) query.append('message_id', id);
+      const changes = await get<T[]>(`${path}/${kind}?${query}`, options);
+      if (!current()) return false;
+      for (const change of changes ?? []) apply(change);
+    }
+    return true;
+  }
+
+  const ids = timeline.rows.map((row) => row.id);
+  const updated = await batches<ServerEvents['reaction']>('reactions', ids, (reaction) =>
+    messages.change(reaction.chat_id, reaction.message_id, { reaction }),
+  );
+  if (!updated || !current()) return false;
+
+  // Quotes can refer to an older message outside the loaded range.
+  const edits = new Set<string>();
+  for (const { id, reply } of timeline.rows) {
+    edits.add(id);
+    if (reply?.message_id && (!reply.chat_id || reply.chat_id === chat))
+      edits.add(reply.message_id);
+  }
+  return batches('edits', [...edits], applyEdit);
 }
 
 // Coalesce calls until the request starts. A change during the request

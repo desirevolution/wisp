@@ -93,3 +93,16 @@ test('a late insert cannot renew an expired preview',()=>{
  store.merge('a',[row(2)]);
  assert.equal(store.get('a'),undefined);
 });
+
+test('rebuilding a gap prunes only baseline rows and preserves live arrivals',()=>{
+ const store=new MessageStore(),timeline=store.open('a');
+ store.merge('a',[row(1),row(2)]);
+ const baseline=[...timeline.byId.keys()];
+ store.merge('a',[row(4)]);
+ const latest=[row(2),row(3)];
+ timeline.rebuild(latest,baseline);
+ assert.deepEqual(timeline.rows.map(m=>m.id),['2','4']);
+ store.merge('a',latest);
+ assert.deepEqual(timeline.rows.map(m=>m.id),['2','3','4']);
+ assert.equal(timeline.hasOlder,true);
+});

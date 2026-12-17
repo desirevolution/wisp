@@ -1,3 +1,4 @@
+import {messageContextPath} from '../lib/api.ts';
 import {compareMessages} from '../core/message-order.ts';
 // Keep the range from the first unread message through the latest contiguous:
 // using only a search context would leave a gap when more than 50 arrived.
@@ -7,7 +8,7 @@ export async function loadUnreadOpening({chatId,targetId,apiJson,isCurrent}){
  if(!isCurrent())return null;
  const rows=new Map(latest.map(m=>[m.id,m]));
  if(targetId&&!rows.has(targetId)){
-  try{await apiJson(`/api/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(targetId)}/context`)}
+  try{await apiJson(messageContextPath(chatId,targetId))}
   catch(error){if(error.status===404)return {messages:latest,targetId:null};throw error}
  }
  let page=latest;

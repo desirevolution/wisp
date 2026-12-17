@@ -7,7 +7,7 @@ import {createReadTracker,unreadCount,closeReadNotifications,unreadTabTitle} fro
 import './components/wisp-chat-picker.js';
 import './components/wisp-chat-controls.js';
 import './components/wisp-chat-search.js';
-import {collectRange,createChatRefresh,createReadReconciler} from './services/sync.ts';
+import {collectRange,syncMessageChanges,createChatRefresh,createReadReconciler} from './services/sync.ts';
 import {sessionOutbox,bindOutbox,allowSending,stopSending} from './services/outbox.js';
 import { sessionDrafts,bindDrafts } from './core/drafts.js';
 import { chatMuted, muteLabel } from './core/chat-state.js';
@@ -20,7 +20,7 @@ import './components/wisp-connection.js';
 import './components/wisp-settings.js';
 import './components/wisp-gallery.js';
 import { $, displayName } from './lib/utils.js';
-import { ApiError, apiJson } from './lib/api.ts';
+import { ApiError, apiJson, messageContextPath } from './lib/api.ts';
 import { connectLiveEvents } from './services/live-events.ts';
 import { AppStore } from './core/app-store.ts';
 import { ChatStore } from './core/chat-store.ts';
@@ -353,7 +353,7 @@ async function selectChat(id,{restore=false}={}){if(route.imageViewer)dismissIma
     ?loadUnreadOpening({chatId:id,targetId:unreadTarget||restoreId,apiJson:url=>apiJson(url,{signal:token}),isCurrent:()=>token===chatLoadToken&&route.selectedChatId===id})
       .then(result=>{openingTarget=unreadTarget?result?.targetId:null;return result?.messages||[]})
     :collectRange(id,timeline.boundary,timeline.rows[0]?.id,url=>apiJson(url,{signal:token}))
-      .then(result=>{if(result.rebuild&&token===chatLoadToken)rebuild(timeline,result.rows,baseline);return result.rows}))
+      .then(result=>{if(result.rebuild&&token===chatLoadToken)timeline.rebuild(result.rows,baseline);return result.rows}))
     .then(data=>({data}),error=>({error}));
   if(hasCached){
     if(!await revealPreparedChat(token,{anchor:saved?.anchor,bottom:!saved||saved.bottom},true))return;
@@ -396,7 +396,7 @@ async function openMessage(chatId,messageId,loaded=null,{preserveHistory=false}=
   route.selectedChatId=chatId;route.view='chat';chatStore.localUnread(chatId);conversation.resetForChat();app.classList.add('open');beginChatPreparation(token);
   state.messageLoading=true;renderShell({refreshMessages:false});
   try{
-    const data=loaded||await apiJson(`/api/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}/context`,{signal:token});
+    const data=loaded||await apiJson(messageContextPath(chatId,messageId),{signal:token});
     if(token!==chatLoadToken||route.selectedChatId!==chatId)return;
     if(!data?.some(message=>message.id===messageId))throw new Error('Message not found.');
     messages.merge(chatId,data);timeline.hasOlder=true;state.messageLoading=false;
@@ -409,7 +409,7 @@ async function openQuote(quote){
   const signal=chatLoadToken,origin=route.selectedChatId,chat=quote.chat_id||origin;
   if(chat===origin&&state.messages.some(m=>m.id===quote.message_id)){await conversation.highlightMessage(quote.message_id);return}
   try{
-    const rows=await apiJson(`/api/chats/${encodeURIComponent(chat)}/messages/${encodeURIComponent(quote.message_id)}/context`,{signal});
+    const rows=await apiJson(messageContextPath(chat,quote.message_id),{signal});
     if(!signal?.aborted&&route.selectedChatId===origin)await openMessage(chat,quote.message_id,rows);
   }catch(error){if(signal?.aborted)return;showToast(error.status===404?'Original message is not available.':'Could not open the original message.','info')}
 }
@@ -450,40 +450,12 @@ async function updateDeletionView(data){
   messages.change(data.chat_id,data.message_id,{deleted:true});
   if(route.selectedChatId===data.chat_id&&!messages.get(data.chat_id)?.byId.has(data.message_id)){
     try{
-      const rows=await apiJson(`/api/chats/${encodeURIComponent(data.chat_id)}/messages/${encodeURIComponent(data.message_id)}/context`,{signal:token});
+      const rows=await apiJson(messageContextPath(data.chat_id,data.message_id),{signal:token});
       const target=rows?.find(m=>m.id===data.message_id);
       if(target&&token===chatLoadToken)messages.merge(data.chat_id,[target]);
     }catch{} // Local target may have been explicitly purged.
   }
   if(token===chatLoadToken&&before!==state.activeTimeline?.rows)await conversation.refreshMessages('preserve');
-}
-async function syncReactions(){
-  const signal=chatLoadToken,chat=route.selectedChatId;if(!chat||!state.messages.length)return;
-  const deletions=await apiJson(`/api/chats/${encodeURIComponent(chat)}/deletions`,{signal,retry:false});
-  if(signal?.aborted||route.selectedChatId!==chat)return;
-  for(const data of deletions??[])messages.change(data.chat_id,data.message_id,{deleted:true});
-  const ids=state.messages.map(m=>m.id);
-  // Long conversations may contain several loaded pages.
-  for(let i=0;i<ids.length;i+=200){
-    const q=new URLSearchParams();ids.slice(i,i+200).forEach(id=>q.append('message_id',id));
-    const states=await apiJson(`/api/chats/${encodeURIComponent(chat)}/reactions?${q}`,{signal,retry:false});
-    if(signal?.aborted||route.selectedChatId!==chat)return;
-    for(const data of states??[])messages.change(data.chat_id,data.message_id,{reaction:data});
-  }
-  const editIDs=[...new Set(state.messages.flatMap(m=>[m.id,...(m.reply?.message_id&&(!m.reply.chat_id||m.reply.chat_id===chat)?[m.reply.message_id]:[])]))];
-  for(let i=0;i<editIDs.length;i+=200){
-    const q=new URLSearchParams();editIDs.slice(i,i+200).forEach(id=>q.append('message_id',id));
-    const changes=await apiJson(`/api/chats/${encodeURIComponent(chat)}/edits?${q}`,{signal,retry:false});
-    if(signal?.aborted||route.selectedChatId!==chat)return;
-    for(const data of changes??[])applyEdit(data);
-  }
-  await conversation.refreshMessages('preserve');
-}
-function rebuild(timeline,rows,baseline){
- // Retain live arrivals newer than the REST snapshot during a reset.
- const keep=new Set(rows.map(row=>row.id));
- for(const id of baseline)if(!keep.has(id))timeline.byId.delete(id);
- timeline.hasOlder=true;timeline.changed();
 }
 async function refreshSelectedMessages(){
  const id=route.selectedChatId,token=chatLoadToken,timeline=messages.get(id);
@@ -492,7 +464,7 @@ async function refreshSelectedMessages(){
  const baseline=[...timeline.byId.keys()];
  const {rows,rebuild:reset}=await collectRange(id,timeline.boundary,timeline.rows[0]?.id,url=>apiJson(url,{signal:token,retry:false}));
  if(route.selectedChatId!==id||token!==chatLoadToken||leaving)return;
- if(reset)rebuild(timeline,rows,baseline);
+ if(reset)timeline.rebuild(rows,baseline);
  messages.merge(id,rows);
  timeline.boundary=rows.at(-1)?.id;
  timeline.uncertain=false;
@@ -619,7 +591,7 @@ async function followSentImage({chatId,messageId}){
   // Merge the local message context without replacing already loaded history.
   if(messageId&&!state.messages.some(m=>m.id===messageId)){
     try{
-      const rows=await apiJson(`/api/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}/context`);
+      const rows=await apiJson(messageContextPath(chatId,messageId));
       if(imageScrollIntent!==intent||route.selectedChatId!==chatId||route.view!=='chat')return;
       messages.merge(chatId,rows??[]);
       await conversation.renderMessages();
@@ -736,7 +708,7 @@ async function restoreView(target){
 function observeOutbox(){sessionOutbox.subscribe(({type,entry})=>{
   if(type==='acknowledged'&&entry){
     const token=chatLoadToken;
-    void apiJson(`/api/chats/${encodeURIComponent(entry.chatId)}/messages/${encodeURIComponent(entry.serverId||entry.id)}/context`,{signal:token}).then(rows=>{
+    void apiJson(messageContextPath(entry.chatId,entry.serverId||entry.id),{signal:token}).then(rows=>{
       if(token!==chatLoadToken||route.selectedChatId!==entry.chatId)return;
       messages.merge(entry.chatId,rows??[]);
       return conversation.refreshMessages();
@@ -778,7 +750,11 @@ const readSync=createReadReconciler(async()=>{
  if(started){
   messages.invalidateInactive();
   await refreshSelectedMessages();
-  if(!leaving&&epoch===connectionEpoch)await syncReactions();
+  checkConnection();
+  const chat=route.selectedChatId,signal=chatLoadToken;
+  if(chat&&signal&&await syncMessageChanges(chat,messages,applyEdit,signal)){
+    if(signal===chatLoadToken&&chat===route.selectedChatId)await conversation.refreshMessages('preserve');
+  }
  }
  checkConnection();
 },()=>markVisibleChatRead(),error=>{
