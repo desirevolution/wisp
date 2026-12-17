@@ -3,8 +3,11 @@ package whatsapp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"time"
+
+	"go.mau.fi/whatsmeow/types"
 
 	"wisp/internal/store"
 )
@@ -121,5 +124,61 @@ func (h historyLoader) olderPage(parent context.Context, chat, beforeID string, 
 		fetchErr = h.request(ctx, chat, beforeID, limit)
 		attempts++
 		recheck = true
+	}
+}
+
+func (s *Service) fetchOlder(ctx context.Context, chat, beforeID string, count int) error {
+	if s.client == nil || !s.client.IsConnected() {
+		return errors.New("history unavailable")
+	}
+
+	// The concrete API page boundary is authoritative. Looking up an independent
+	// persisted cursor here can select a newer bootstrap message and skip the gap
+	// the browser is explicitly trying to fill.
+	anchor, e := s.store.HistoryAnchor(ctx, chat, beforeID)
+	if e != nil {
+		return fmt.Errorf("history anchor %s not found: %w", beforeID, e)
+	}
+	cj, e := types.ParseJID(chat)
+	if e != nil {
+		return e
+	}
+	sj := cj
+	if anchor.SenderID != nil {
+		if x, err := types.ParseJID(*anchor.SenderID); err == nil {
+			sj = x
+		}
+	}
+	info := &types.MessageInfo{MessageSource: types.MessageSource{Chat: cj, Sender: sj, IsFromMe: anchor.FromMe != 0, IsGroup: cj.Server == types.GroupServer}, ID: anchor.ID, Timestamp: time.Unix(anchor.Timestamp, 0)}
+	req := s.client.BuildHistorySyncRequest(info, count)
+	wait := make(chan struct{})
+	s.historyMu.Lock()
+	s.historyWait[chat] = append(s.historyWait[chat], wait)
+	s.historyMu.Unlock()
+	if _, e = s.client.SendPeerMessage(ctx, req); e != nil {
+		s.removeHistoryWaiter(chat, wait)
+		return e
+	}
+	select {
+	case <-wait:
+		return nil
+	case <-ctx.Done():
+		s.removeHistoryWaiter(chat, wait)
+		return ctx.Err()
+	}
+}
+
+func (s *Service) removeHistoryWaiter(chat string, wait chan struct{}) {
+	s.historyMu.Lock()
+	defer s.historyMu.Unlock()
+	list := s.historyWait[chat]
+	for i, w := range list {
+		if w == wait {
+			s.historyWait[chat] = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(s.historyWait[chat]) == 0 {
+		delete(s.historyWait, chat)
 	}
 }
