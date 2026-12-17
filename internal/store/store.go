@@ -306,10 +306,21 @@ func (s *Store) SetHistoryExhausted(chat string, exhausted bool) {
 	}
 	_, _ = s.DB.Exec(`UPDATE chats SET history_exhausted=? WHERE id=?`, v, s.ResolveChat(chat))
 }
-func (s *Store) HistoryExhausted(chat string) bool {
-	var v int
-	_ = s.DB.QueryRow(`SELECT history_exhausted FROM chats WHERE id=?`, s.ResolveChat(chat)).Scan(&v)
-	return v != 0
+
+// History queries use the canonical chat ID selected by the caller.
+func (s *Store) HistoryExhausted(ctx context.Context, chat string) (bool, error) {
+	var exhausted bool
+	err := s.DB.QueryRowContext(ctx, "SELECT history_exhausted FROM chats WHERE id=?", chat).Scan(&exhausted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return exhausted, err
+}
+
+func (s *Store) HistoryAnchor(ctx context.Context, chat, id string) (model.Message, error) {
+	var m model.Message
+	err := s.DB.QueryRowContext(ctx, "SELECT id,sender_id,from_me,timestamp FROM messages WHERE chat_id=? AND id=?", chat, id).Scan(&m.ID, &m.SenderID, &m.FromMe, &m.Timestamp)
+	return m, err
 }
 
 func nullable(v sql.NullString) any {
@@ -333,8 +344,24 @@ type HistoryGap struct {
 	Seconds int64
 }
 
-func (s *Store) LargestHistoryGap(chat string, minSeconds int64) (*HistoryGap, error) {
-	chat = s.ResolveChat(chat)
+// Advance inside the same 200-row window as the timeline, without loading
+// message bodies or joining media. A stable timestamp must not restart a page.
+func (s *Store) NextGapAnchor(ctx context.Context, chat, id string, upper, lower int64) (string, int64, error) {
+	const q = `SELECT id,timestamp FROM (
+ SELECT id,timestamp FROM messages
+ WHERE chat_id=? AND (timestamp,id)<(?,?)
+ ORDER BY timestamp DESC,id DESC LIMIT 200
+ ) WHERE timestamp>? AND timestamp<? ORDER BY timestamp,id LIMIT 1`
+	var next string
+	var ts int64
+	err := s.DB.QueryRowContext(ctx, q, chat, upper, id, lower, upper).Scan(&next, &ts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, nil
+	}
+	return next, ts, err
+}
+
+func (s *Store) LargestHistoryGap(ctx context.Context, chat string, minSeconds int64) (*HistoryGap, error) {
 	const q = `
 WITH ordered AS (
  SELECT id,timestamp,
@@ -347,7 +374,7 @@ FROM ordered
 WHERE lower_ts IS NOT NULL AND timestamp-lower_ts>=?
 ORDER BY timestamp-lower_ts DESC LIMIT 1`
 	var g HistoryGap
-	err := s.DB.QueryRow(q, chat, minSeconds).Scan(&g.UpperID, &g.UpperTS, &g.LowerID, &g.LowerTS, &g.Seconds)
+	err := s.DB.QueryRowContext(ctx, q, chat, minSeconds).Scan(&g.UpperID, &g.UpperTS, &g.LowerID, &g.LowerTS, &g.Seconds)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -358,8 +385,12 @@ ORDER BY timestamp-lower_ts DESC LIMIT 1`
 }
 
 func (s *Store) Messages(chat string, limit int, before *int64, beforeID string) ([]map[string]any, error) {
+	return s.HistoryPage(context.Background(), s.ResolveChat(chat), limit, before, beforeID)
+}
+
+func (s *Store) HistoryPage(ctx context.Context, chat string, limit int, before *int64, beforeID string) ([]map[string]any, error) {
 	query := messageProjection + ` WHERE m.chat_id=?`
-	args := []any{s.ResolveChat(chat)}
+	args := []any{chat}
 	if before != nil && beforeID != "" {
 		query += ` AND (m.timestamp,m.id)<(?,?)`
 		args = append(args, *before, beforeID)
@@ -368,7 +399,7 @@ func (s *Store) Messages(chat string, limit int, before *int64, beforeID string)
 		args = append(args, *before)
 	}
 	query += ` ORDER BY m.timestamp DESC,m.id DESC LIMIT ?`
-	rows, err := s.queryMessages(query, append(args, limit)...)
+	rows, err := s.queryMessages(ctx, query, append(args, limit)...)
 	for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
 		rows[i], rows[j] = rows[j], rows[i]
 	}
@@ -657,7 +688,7 @@ func (s *Store) MessageContext(chat, id string, radius int) ([]map[string]any, e
 	) ` + messageProjection + `
 	WHERE m.id IN (SELECT id FROM target UNION ALL SELECT id FROM older UNION ALL SELECT id FROM newer)
 	ORDER BY m.timestamp,m.id`
-	rows, err := s.queryMessages(query, id, s.ResolveChat(chat), radius, radius)
+	rows, err := s.queryMessages(context.Background(), query, id, s.ResolveChat(chat), radius, radius)
 	if err == nil && len(rows) == 0 {
 		err = sql.ErrNoRows
 	}

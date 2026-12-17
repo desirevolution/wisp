@@ -7,7 +7,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
-	"time"
+	"wisp/internal/whatsapp"
 )
 
 func (s *Server) search(w http.ResponseWriter, r *http.Request) {
@@ -76,101 +76,22 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request, id string) {
 		}
 	}
 	beforeID := r.URL.Query().Get("beforeId")
-	msgs, e := s.st.Messages(id, limit, before, beforeID)
-	if e != nil {
-		jsonOut(w, 500, map[string]string{"error": e.Error()})
+	msgs, err := s.st.HistoryPage(r.Context(), id, limit, before, beforeID)
+	// Always serve partial local pages immediately, including the newest page.
+	if err == nil && before != nil && len(msgs) == 0 && r.URL.Query().Get("localOnly") != "1" {
+		msgs, err = s.wa.OlderPage(r.Context(), id, beforeID, *before, limit)
+	}
+	if r.Context().Err() != nil {
 		return
 	}
-
-	// Gap healing can require multiple WhatsApp network round-trips. Never do it
-	// while opening the newest page: the UI must be able to paint locally stored
-	// messages immediately. Older-page requests are already an explicit history
-	// operation, so they remain the safe place to heal a detected historical gap.
-	const gapHealThreshold = int64(7 * 24 * 60 * 60)
-	const maxGapHealPages = 12
-	// One overall budget for gap heal plus refill: each round-trip waits up to
-	// 15 s, and unbounded healing could hang a single request for minutes.
-	fetchBudget := time.Now().Add(60 * time.Second)
-	if before != nil && len(msgs) == 0 && r.URL.Query().Get("localOnly") != "1" {
-		if gap, gapErr := s.st.LargestHistoryGap(id, gapHealThreshold); gapErr != nil {
-			log.Printf("[history-gap-fill] detect failed chat=%s: %v\n", id, gapErr)
-		} else if gap != nil {
-			anchorID, anchorTS, lowerTS := gap.UpperID, gap.UpperTS, gap.LowerTS
-			for page := 1; page <= maxGapHealPages && anchorTS > lowerTS && time.Now().Before(fetchBudget); page++ {
-				ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-				fetchErr := s.wa.FetchOlder(ctx, id, anchorID, anchorTS, limit)
-				cancel()
-				if fetchErr != nil {
-					log.Printf("[history-gap-fill] fetch failed chat=%s page=%d: %v\n", id, page, fetchErr)
-					break
-				}
-				pageBefore := anchorTS
-				rows, queryErr := s.st.Messages(id, 200, &pageBefore, anchorID)
-				if queryErr != nil {
-					break
-				}
-				nextID := ""
-				var nextTS int64
-				for _, row := range rows {
-					rid, okID := row["id"].(string)
-					rts, okTS := row["timestamp"].(int64)
-					if !okID || !okTS || rts <= lowerTS || rts >= anchorTS {
-						continue
-					}
-					if nextID == "" || rts < nextTS || (rts == nextTS && rid < nextID) {
-						nextID, nextTS = rid, rts
-					}
-				}
-				if nextID == "" {
-					break
-				}
-				anchorID, anchorTS = nextID, nextTS
-			}
-			msgs, e = s.st.Messages(id, limit, before, beforeID)
-			if e != nil {
-				jsonOut(w, 500, map[string]string{"error": e.Error()})
-				return
-			}
+	if err != nil {
+		if errors.Is(err, whatsapp.ErrHistoryUnavailable) || errors.Is(err, context.DeadlineExceeded) {
+			historyFailure(w, err)
+		} else {
+			log.Printf("[history] load failed: %v", err)
+			jsonOut(w, 500, map[string]string{"error": "Could not load messages"})
 		}
-	}
-
-	// A WhatsApp history page may contain non-visible protocol/control messages.
-	// A partial Wisp page therefore does not mean history ended. Refill until the
-	// browser has a full visible page or WhatsApp explicitly marks history exhausted.
-	if before != nil && len(msgs) == 0 && r.URL.Query().Get("localOnly") != "1" {
-		for attempt := 1; len(msgs) == 0 && !s.st.HistoryExhausted(id) && attempt <= 3 && time.Now().Before(fetchBudget); attempt++ {
-			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-			err := s.wa.FetchOlder(ctx, id, beforeID, *before, limit)
-			cancel()
-			if err != nil {
-				if r.Context().Err() != nil {
-					return
-				}
-				msgs, e = s.st.Messages(id, limit, before, beforeID)
-				if e != nil {
-					jsonOut(w, 500, map[string]string{"error": e.Error()})
-					return
-				}
-				if len(msgs) > 0 || s.st.HistoryExhausted(id) {
-					break
-				}
-				historyFailure(w, err)
-				return
-			}
-			msgs, e = s.st.Messages(id, limit, before, beforeID)
-			if e != nil {
-				jsonOut(w, 500, map[string]string{"error": e.Error()})
-				return
-			}
-		}
-		if len(msgs) == 0 && !s.st.HistoryExhausted(id) {
-			var cause error
-			if !time.Now().Before(fetchBudget) {
-				cause = context.DeadlineExceeded
-			}
-			historyFailure(w, cause)
-			return
-		}
+		return
 	}
 	if !s.enrichTimeline(w, r, msgs) {
 		return

@@ -1,6 +1,9 @@
 package store
 
-import "database/sql"
+import (
+	"context"
+	"database/sql"
+)
 
 const messageProjection = `SELECT m.id,m.whatsapp_id,m.chat_id,m.sender_id,m.sender_name,m.from_me,
 	m.type,m.body,m.has_media,m.media_mime,m.media_filename,m.timestamp,m.created_at,
@@ -15,8 +18,8 @@ type messageRow struct {
 	fromMe, hasMedia, timestamp, createdAt   int64
 }
 
-func (s *Store) queryMessages(query string, args ...any) ([]map[string]any, error) {
-	rows, err := s.DB.Query(query, args...)
+func (s *Store) queryMessages(ctx context.Context, query string, args ...any) ([]map[string]any, error) {
+	rows, err := s.DB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

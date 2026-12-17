@@ -517,7 +517,7 @@ func (s *Service) onHistory(e *events.HistorySync) {
 	}
 	if onDemand {
 		// Wake only the waiters whose chat is part of this batch; an unrelated
-		// on-demand batch must not make a pending FetchOlder report success.
+		// on-demand batch must not make a pending fetch report success.
 		batch := map[string]bool{}
 		for _, conv := range e.Data.GetConversations() {
 			batch[s.store.ResolveChat(conv.GetID())] = true
@@ -647,6 +647,9 @@ func (s *Service) finalizeInitialSync(generation uint64) {
 
 	checked, healed := 0, 0
 	for _, id := range chats {
+		if s.rootCtx.Err() != nil {
+			return
+		}
 		if id == "" {
 			continue
 		}
@@ -684,55 +687,6 @@ func (s *Service) backfillHistorySenderNames() (int, error) {
 		updated += n
 	}
 	return updated, nil
-}
-
-// healInitialGap performs the same conservative repair used by explicit older
-// history loading, but once after a fresh bootstrap so a restart is not needed.
-func (s *Service) healInitialGap(chat string) bool {
-	const gapThreshold = int64(7 * 24 * 60 * 60)
-	const maxPages = 12
-	gap, err := s.store.LargestHistoryGap(chat, gapThreshold)
-	if err != nil {
-		log.Printf("[initial-sync] gap detect failed chat=%s: %v\n", chat, err)
-		return false
-	}
-	if gap == nil {
-		return false
-	}
-	anchorID, anchorTS, lowerTS := gap.UpperID, gap.UpperTS, gap.LowerTS
-	for page := 1; page <= maxPages && anchorTS > lowerTS; page++ {
-		ctx, cancel := context.WithTimeout(s.rootCtx, 15*time.Second)
-		err = s.FetchOlder(ctx, chat, anchorID, anchorTS, 50)
-		cancel()
-		if err != nil {
-			log.Printf("[initial-sync] gap fetch failed chat=%s page=%d: %v\n", chat, page, err)
-			break
-		}
-		pageBefore := anchorTS
-		rows, queryErr := s.store.Messages(chat, 200, &pageBefore, anchorID)
-		if queryErr != nil {
-			break
-		}
-		nextID := ""
-		var nextTS int64
-		for _, row := range rows {
-			rid, okID := row["id"].(string)
-			rts, okTS := row["timestamp"].(int64)
-			if !okID || !okTS || rts <= lowerTS || rts >= anchorTS {
-				continue
-			}
-			if nextID == "" || rts < nextTS || (rts == nextTS && rid < nextID) {
-				nextID, nextTS = rid, rts
-			}
-		}
-		if nextID == "" {
-			break
-		}
-		anchorID, anchorTS = nextID, nextTS
-	}
-	remaining, _ := s.store.LargestHistoryGap(chat, gapThreshold)
-	closed := remaining == nil
-	return closed
 }
 
 type normalizedHistoryMessage struct {
@@ -983,13 +937,7 @@ func (s *Service) recordChatAliases(rawID, canonical string, conv *waHistorySync
 	_ = s.store.AddAlias(canonical, canonical, jidKind(chatJID))
 }
 
-// FetchOlder asks the primary device for the next history page and waits briefly
-// for the ON_DEMAND HistorySync event to be persisted.
-func (s *Service) FetchOlder(ctx context.Context, chat, beforeID string, beforeTS int64, count int) error {
-	chat = s.store.ResolveChat(chat)
-	if s.store.HistoryExhausted(chat) {
-		return nil
-	}
+func (s *Service) fetchOlder(ctx context.Context, chat, beforeID string, count int) error {
 	if s.client == nil || !s.client.IsConnected() {
 		return errors.New("history unavailable")
 	}
@@ -997,12 +945,9 @@ func (s *Service) FetchOlder(ctx context.Context, chat, beforeID string, beforeT
 	// The concrete API page boundary is authoritative. Looking up an independent
 	// persisted cursor here can select a newer bootstrap message and skip the gap
 	// the browser is explicitly trying to fill.
-	anchor, e := s.store.MessageByID(beforeID)
+	anchor, e := s.store.HistoryAnchor(ctx, chat, beforeID)
 	if e != nil {
 		return fmt.Errorf("history anchor %s not found: %w", beforeID, e)
-	}
-	if anchor.ChatID != chat {
-		return fmt.Errorf("history anchor %s belongs to %s, not %s", beforeID, anchor.ChatID, chat)
 	}
 	cj, e := types.ParseJID(chat)
 	if e != nil {
