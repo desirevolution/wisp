@@ -77,7 +77,11 @@ const state={
     chatPickerOpen: false,
     filter: '',
     settingsOpen: false,
-    get messages(){return messages.get(route.selectedChatId)?.rows??[]},
+    get inChat(){return Boolean(route.selectedChatId)&&route.view==='chat'},
+    get activeTimeline(){return messages.get(route.selectedChatId)},
+    get messages(){return this.activeTimeline?.rows??[]},
+    get listedChat(){return chatStore.chats.find(chat=>chat.id===route.selectedChatId)},
+    get activeChat(){return this.listedChat??chatStore.knownChats.get(route.selectedChatId)},
     pendingReactions: new Set(),
     messageLoading: false,
     chatPreparing: false,
@@ -102,11 +106,17 @@ let appUpdateAvailable=false,appUpdateApplying=false;
 let account=null,leaving=false,liveVersion=0;
 let hadConnection=false,liveInterrupted=false;
 const canReadHistory=()=>hadConnection&&!['disconnecting','waiting_for_qr','authenticating'].includes(appStore.connection.state);
+function canAcknowledgeRead(){
+  if(!account||leaving||liveInterrupted||!appStore.isConnected||!readSync.canRead())return false;
+  if(!state.inChat||state.activeTimeline?.uncertain||state.chatPreparing||state.messageLoading||state.chatLoadError)return false;
+  if(route.imageViewer||state.settingsOpen||state.chatPickerOpen||viewHistory.current().overlay==='search')return false;
+  return document.visibilityState==='visible'&&app.classList.contains('open')&&!app.classList.contains('initial-setup-mode');
+}
 const readTracker=createReadTracker({getState:()=>({
  selectedChatId:route.selectedChatId,chatStates:chatStore.chatStates,readMode:appStore.readMode,
  messages:state.messages,chats:chatStore.chats,knownChats:chatStore.knownChats
 }),apiJson:(url,options)=>apiJson(url,{...options,headers:{...options.headers,'X-Wisp-Account':account}}),onState:applyChatState,onRead:closeReadNotifications,
- canRead:()=>account&&!leaving&&readSync.canRead()&&!liveInterrupted&&!messages.get(route.selectedChatId)?.uncertain&&appStore.connection.state==='connected'&&document.visibilityState==='visible'&&Boolean(route.selectedChatId)&&route.view==='chat'&&!state.chatPreparing&&!state.messageLoading&&!state.chatLoadError&&!route.imageViewer&&!state.settingsOpen&&!state.chatPickerOpen&&viewHistory?.current().overlay!=='search'&&app.classList.contains('open')&&!app.classList.contains('initial-setup-mode'),
+ canRead:canAcknowledgeRead,
  isRendered:id=>[...app.querySelectorAll('#messages [data-message-id]')].some(el=>el.dataset.messageId===id)
 });
 const markVisibleChatRead=()=>void readTracker.markVisible();
@@ -115,7 +125,7 @@ let imageReturnFocus=null;
 let suspendedAnchor=null;
 const chatPositions=new Map();
 function rememberPosition(){
-  if(!state.chatPreparing&&route.selectedChatId&&route.view==='chat')chatPositions.set(route.selectedChatId,{anchor:conversation?.captureScrollAnchor(),bottom:conversation?.isNearBottom()});
+  if(!state.chatPreparing&&state.inChat)chatPositions.set(route.selectedChatId,{anchor:conversation?.captureScrollAnchor(),bottom:conversation?.isNearBottom()});
 }
 function backToSelection(fromHistory=false){
   if(!fromHistory&&viewHistory?.current().searchMessage){history.back();return}
@@ -144,7 +154,7 @@ function returnFromGallery(){
   });
 }
 
-function connectionLabel(){if(appStore.connection.state==='connected'&&appStore.connection.syncing)return appStore.connection.syncPhase==='importing_history'?'Syncing chats…':appStore.connection.syncPhase==='settling_history'?'Finishing sync…':appStore.connection.syncPhase==='checking_history'?'Checking history…':'Syncing…';return({starting:'Starting…',disconnecting:'Disconnecting…',reconnecting:'Reconnecting…',waiting_for_qr:'Waiting for QR scan',authenticating:'Signing in…',connected:'Connected',disconnected:'Disconnected',error:'Connection error'}[appStore.connection.state]||appStore.connection.state)}
+function connectionLabel(){if(appStore.isConnected&&appStore.connection.syncing)return appStore.connection.syncPhase==='importing_history'?'Syncing chats…':appStore.connection.syncPhase==='settling_history'?'Finishing sync…':appStore.connection.syncPhase==='checking_history'?'Checking history…':'Syncing…';return({starting:'Starting…',disconnecting:'Disconnecting…',reconnecting:'Reconnecting…',waiting_for_qr:'Waiting for QR scan',authenticating:'Signing in…',connected:'Connected',disconnected:'Disconnected',error:'Connection error'}[appStore.connection.state]||appStore.connection.state)}
 function resetAccount(){
  if(leaving)return;
  leaving=true;readSync.stop();stopSending();chatRequests.cancel();gallery.cancel();stopLive?.();
@@ -222,15 +232,15 @@ function applyChatStates(rows) {
 function showChatControls(mode){
  if(mode==='new'){showChatPicker();return}
  if(state.chatPickerOpen){hideChatPicker();viewHistory.replaceOverlay(mode)}
- if(appStore.connection.state!=='connected')return;
- const id=route.selectedChatId,c=chatStore.chats.find(c=>c.id===id)||chatStore.knownChats.get(id);
+ if(!appStore.isConnected)return;
+ const id=route.selectedChatId,c=state.activeChat;
  $('#messages')?.closePanel(false);$('#composer')?.closePicker();
  viewHistory.openOverlay(mode);
  void $('#chatControls').show(mode,{id,name:c?displayName(c.name,id,c.type,c.is_self):id,state:chatStore.chatStates.get(id)||c||{}});
 }
 let pickerReturnFocus=null,pickerPreviousPane='left';
 function showChatPicker(){
- if(appStore.connection.state!=='connected'||state.chatPickerOpen)return;
+ if(!appStore.isConnected||state.chatPickerOpen)return;
  pickerReturnFocus=$('#newChatBtn');pickerPreviousPane=state.activePane;
  document.activeElement?.blur();$('#messages')?.closePanel(false);$('#composer')?.closePicker();
  viewHistory.openOverlay('new');state.chatPickerOpen=true;state.keyboardNavActive=false;state.activePane='left';
@@ -403,7 +413,7 @@ async function openQuote(quote){
     if(!signal?.aborted&&route.selectedChatId===origin)await openMessage(chat,quote.message_id,rows);
   }catch(error){if(signal?.aborted)return;showToast(error.status===404?'Original message is not available.':'Could not open the original message.','info')}
 }
-function selectReply(message){if(appStore.sendEnabled&&!appStore.mirrorOnly&&message.chat_id===route.selectedChatId)$('#composer')?.setReply(message)}
+function selectReply(message){if(appStore.sendingAllowed&&message.chat_id===route.selectedChatId)$('#composer')?.setReply(message)}
 // Chat-state bursts (sync phase) arrive per chat; one list fetch per burst
 // window is enough.
 let chatListRefreshTimer=null;
@@ -417,7 +427,7 @@ async function updateReactionView(data){
   await conversation.refreshMessages();
 }
 async function setReaction({message,emoji}){
-  if(!account||leaving||liveInterrupted||!appStore.sendEnabled||appStore.mirrorOnly||state.pendingReactions.has(message.id))return;
+  if(!account||leaving||liveInterrupted||!appStore.sendingAllowed||state.pendingReactions.has(message.id))return;
   state.pendingReactions=new Set(state.pendingReactions).add(message.id);await conversation.renderMessages();
   try{
     const data=await apiJson(`/api/chats/${encodeURIComponent(message.chat_id)}/messages/${encodeURIComponent(message.id)}/reactions`,{method:'POST',headers:{'content-type':'application/json','X-Wisp-Account':account},body:JSON.stringify({emoji})});
@@ -432,11 +442,11 @@ function applyEdit(data){
   return true;
 }
 async function updateEditView(data){
-  const before=messages.get(route.selectedChatId)?.rows;
-  if(applyEdit(data)&&before!==messages.get(route.selectedChatId)?.rows)await conversation.refreshMessages();
+  const before=state.activeTimeline?.rows;
+  if(applyEdit(data)&&before!==state.activeTimeline?.rows)await conversation.refreshMessages();
 }
 async function updateDeletionView(data){
-  const token=chatLoadToken,before=messages.get(route.selectedChatId)?.rows;
+  const token=chatLoadToken,before=state.activeTimeline?.rows;
   messages.change(data.chat_id,data.message_id,{deleted:true});
   if(route.selectedChatId===data.chat_id&&!messages.get(data.chat_id)?.byId.has(data.message_id)){
     try{
@@ -445,7 +455,7 @@ async function updateDeletionView(data){
       if(target&&token===chatLoadToken)messages.merge(data.chat_id,[target]);
     }catch{} // Local target may have been explicitly purged.
   }
-  if(token===chatLoadToken&&before!==messages.get(route.selectedChatId)?.rows)await conversation.refreshMessages('preserve');
+  if(token===chatLoadToken&&before!==state.activeTimeline?.rows)await conversation.refreshMessages('preserve');
 }
 async function syncReactions(){
   const signal=chatLoadToken,chat=route.selectedChatId;if(!chat||!state.messages.length)return;
@@ -489,7 +499,7 @@ async function refreshSelectedMessages(){
  if(await conversation.refreshMessages(reset?'bottom':'follow'))markVisibleChatRead();
 }
 function renderShell({refreshMessages=true}={}){
-  const connected=appStore.connection.state==='connected',initialSetup=connected&&appStore.connection.initialBootstrap===true;
+  const connected=appStore.isConnected,initialSetup=connected&&appStore.connection.initialBootstrap===true;
   if(connected)hadConnection=true;
   const paused=(!connected&&!canReadHistory())||initialSetup;
   const connectionHint=!connected&&!paused?'WhatsApp disconnected':liveInterrupted&&connected?'Live updates interrupted':'';
@@ -521,7 +531,7 @@ function renderShell({refreshMessages=true}={}){
       <div id="chatLoading" class="chat-loading" role="status" aria-live="polite" ?hidden=${!chatPreparation?.show||paused||route.view!=='chat'}>${state.chatLoadError?html`<div><b>Could not load messages</b><p>${state.chatLoadError}</p><button @click=${()=>{const hit=viewHistory.current().searchMessage;return hit?openMessage(route.selectedChatId,hit,null,{preserveHistory:true}):selectChat(route.selectedChatId)}}>Try again</button></div>`:html`<span>Loading messages…</span>`}</div>
       <wisp-gallery id="gallery" class="messages" ?hidden=${paused||route.view!=='gallery'}></wisp-gallery>
       <button id="newMessages" @click=${()=>conversation.scrollBottom()} class="new-messages" hidden></button>
-      <wisp-composer id="composer" .chatId=${route.selectedChatId} .blocked=${state.chatPreparing} @image-sent=${event=>followSentImage(event.detail)} .inert=${state.chatPreparing||Boolean(route.imageViewer)} ?hidden=${paused||!appStore.sendEnabled||appStore.mirrorOnly||!connected||!route.selectedChatId||route.view!=='chat'}></wisp-composer>
+      <wisp-composer id="composer" .chatId=${route.selectedChatId} .blocked=${state.chatPreparing} @image-sent=${event=>followSentImage(event.detail)} .inert=${state.chatPreparing||Boolean(route.imageViewer)} ?hidden=${paused||!appStore.canSend||!state.inChat}></wisp-composer>
       <section id="imageViewer" class="image-viewer" role="region" aria-label="Image viewer" ?hidden=${paused||!route.imageViewer}>
         ${route.imageViewer?html`<div class="image-viewer-stage"><img src=${route.imageViewer.src} alt=${route.imageViewer.alt||'Image'}></div><p>${route.imageViewer.alt||''}</p>`:null}
       </section>
@@ -568,7 +578,7 @@ chatStore.subscribe(()=>{
     if(document.title!==title)document.title=title;
   });
 });
-function renderConversationHeader(){const title=$('#conversationTitle'),btn=$('#mediaBtn');if(!title)return;const c=chatStore.chats.find(c=>c.id===route.selectedChatId)||chatStore.knownChats.get(route.selectedChatId);const pref=chatStore.chatStates.get(route.selectedChatId)||c;const badge=$('#headerMuted');if(badge){badge.hidden=!chatMuted(pref);badge.title=muteLabel(pref);badge.setAttribute('aria-label',muteLabel(pref))}title.textContent=(c?displayName(c.name,c.id,c.type,c.is_self):'Messages')+(route.imageViewer?' · Image':'');if(btn)btn.hidden=!route.selectedChatId||Boolean(route.imageViewer)}
+function renderConversationHeader(){const title=$('#conversationTitle'),btn=$('#mediaBtn');if(!title)return;const c=state.activeChat;const pref=chatStore.chatStates.get(route.selectedChatId)||c;const badge=$('#headerMuted');if(badge){badge.hidden=!chatMuted(pref);badge.title=muteLabel(pref);badge.setAttribute('aria-label',muteLabel(pref))}title.textContent=(c?displayName(c.name,c.id,c.type,c.is_self):'Messages')+(route.imageViewer?' · Image':'');if(btn)btn.hidden=!route.selectedChatId||Boolean(route.imageViewer)}
 async function retryMedia(messageId){
   const el=$('#messages');
   const button=[...el?.querySelectorAll('.retry-media')||[]].find(b=>b.closest('[data-message-id]')?.dataset.messageId===messageId);
@@ -633,7 +643,7 @@ function openImageViewer(image,{history=true}={}){
   route.imageViewer=image;renderShell({refreshMessages:false});
   $('#back')?.focus({preventScroll:true});
 }
-function focusComposer(){if(state.chatPreparing||!appStore.sendEnabled||!route.selectedChatId||route.view!=='chat'||!isDesktop()||state.settingsOpen)return;state.activePane='right';state.keyboardNavActive=false;requestAnimationFrame(()=>{if(route.view!=='chat'||state.chatPreparing||state.chatPickerOpen||state.settingsOpen||route.imageViewer||$('#chatControls')?.mode||document.querySelector('dialog[open]'))return;$('#composer')?.focusInput();navigation?.updateKeyboardModeIndicator();navigation?.updateActivePane()})}
+function focusComposer(){if(state.chatPreparing||!appStore.sendEnabled||!state.inChat||!isDesktop()||state.settingsOpen)return;state.activePane='right';state.keyboardNavActive=false;requestAnimationFrame(()=>{if(route.view!=='chat'||state.chatPreparing||state.chatPickerOpen||state.settingsOpen||route.imageViewer||$('#chatControls')?.mode||document.querySelector('dialog[open]'))return;$('#composer')?.focusInput();navigation?.updateKeyboardModeIndicator();navigation?.updateActivePane()})}
 function reconnectWhatsApp(){appStore.connection={...appStore.connection,state:'reconnecting',qr:null,error:null};renderShell();apiJson('/api/whatsapp/reconnect',{method:'POST'}).catch(err=>{appStore.connection={...appStore.connection,state:'error',error:err.message||'Reconnect request failed.'};renderShell()})}
 function goBack() {
   if (route.view === 'gallery' && !route.imageViewer) {
@@ -654,7 +664,7 @@ function finishChatEntrance(event) {
   }
 }
 function retryOutbox(event) {
-  if (appStore.connection.state === 'connected' && appStore.sendEnabled && !appStore.mirrorOnly) {
+  if (appStore.canSend) {
     void sessionOutbox.retry(event.detail.id);
   }
 }
@@ -695,7 +705,7 @@ async function handleLaunchTarget(){
   if(saved.searchMessage){await openMessage(saved.chatId,saved.searchMessage,null,{preserveHistory:true});return}
   if(saved.chatId){await selectChat(saved.chatId,{restore:true});if(saved.view==='image'&&saved.image)openImageViewer(saved.image,{history:false});if(saved.view==='gallery')await gallery.open(saved.kind,{history:false});if(saved.overlay==='search')await $('#chatSearch')?.open(saved.chatId)}
 }
-conversation=createConversation({app,state,messages,route,appStore,chatStore,apiJson,chatSignal:()=>chatLoadToken,onRetryMedia:retryMedia,onReply:selectReply,onReaction:setReaction,onQuote:openQuote});
+conversation=createConversation({app,state,messages,route,appStore,apiJson,chatSignal:()=>chatLoadToken,onRetryMedia:retryMedia,onReply:selectReply,onReaction:setReaction,onQuote:openQuote});
 gallery=createGallery({app,route,apiJson,onViewChange:renderShell,onOpen:kind=>viewHistory.openGallery(route.selectedChatId,kind),openMessage});
 navigation=createNavigation({app,state,route,appStore,chatStore,selectChat,openMessage,focusComposer,onError:message=>showToast(message)});
 async function restoreView(target){
@@ -732,7 +742,7 @@ function observeOutbox(){sessionOutbox.subscribe(({type,entry})=>{
       return conversation.refreshMessages();
     }).catch(()=>{});
   }
-  if(!route.selectedChatId||route.view!=='chat'||state.chatPreparing||(entry&&entry.chatId!==route.selectedChatId))return;
+  if(!state.inChat||state.chatPreparing||(entry&&entry.chatId!==route.selectedChatId))return;
   void conversation.refreshMessages(type==='enqueued'?'bottom':'follow',{initial:true,force:true});
 })}
 navigation.installGlobalListeners();
@@ -791,16 +801,16 @@ const handlers={
 'reaction':data=>updateReactionView(data).catch(console.error),
 'update':update=>{appStore.setRelease(update);syncSettings();renderUpdateNotice()},
 'connection':next=>{
- const wasConnected=appStore.connection.state==='connected';
+ const wasConnected=appStore.isConnected;
  if(next.state!=='connected'){connectionEpoch++;verifyAccount(next);if(leaving)return}
  else if(next.account&&account&&next.account!==account){resetAccount();return}
  else if(!account||!wasConnected){resume();return}
  const refreshMessages=!wasConnected||next.state!=='connected'||appStore.connection.initialBootstrap!==next.initialBootstrap;
  appStore.connection=next;renderShell({refreshMessages})
 },
-'config':x=>{liveVersion++;const previous=appStore.mirrorOnly||!appStore.sendEnabled;
+'config':x=>{liveVersion++;const previous=appStore.sendingAllowed;
  applyConfig(x);
- if(previous!==(appStore.mirrorOnly||!appStore.sendEnabled))renderShell();else syncSettings()},
+ if(previous!==appStore.sendingAllowed)renderShell();else syncSettings()},
 'message':async m=>{
   if(!account||leaving)return;liveVersion++;
   const localEcho=sessionOutbox.list(m.chat_id).some(e=>(e.serverId||e.id)===m.id);
@@ -871,7 +881,7 @@ app.addEventListener('keydown',event=>{
 // Capture Escape before sidebar shortcuts consume it, while letting overlays
 // handle their own Escape before the image underneath them.
 document.addEventListener('keydown',event=>{
-  if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||event.repeat||!route.imageViewer||appStore.connection.state!=='connected')return;
+  if(event.key!=='Escape'||event.defaultPrevented||event.isComposing||event.repeat||!route.imageViewer||!appStore.isConnected)return;
   if(state.chatPickerOpen||state.settingsOpen||document.querySelector('dialog[open]')||$('#messages')?.menu)return;
   event.preventDefault();event.stopPropagation();closeImageViewer();
 },true);

@@ -169,7 +169,7 @@ export function createNavigation({ app, state, route, appStore, chatStore, selec
     if (globalListenersInstalled) return;
     globalListenersInstalled = true;
     document.addEventListener('keydown', event => {
-      if (state.chatPickerOpen || document.querySelector('dialog[open]') || event.defaultPrevented || event.target.closest?.('.image-viewer,.message-actions,.message-popover,.reaction-chips,.quoted-message,wisp-emoji-picker') || !isDesktop() || state.settingsOpen || appStore.connection.state !== 'connected') return;
+      if (state.chatPickerOpen || document.querySelector('dialog[open]') || event.defaultPrevented || event.target.closest?.('.image-viewer,.message-actions,.message-popover,.reaction-chips,.quoted-message,wisp-emoji-picker') || !isDesktop() || state.settingsOpen || !appStore.isConnected) return;
       const active = document.activeElement;
       const isComposer = active?.id === 'composerInput';
       const isSearch = active?.id === 'search';
@@ -210,7 +210,7 @@ export function createNavigation({ app, state, route, appStore, chatStore, selec
       }
     });
     document.addEventListener('pointerdown', event => {
-      if (state.chatPickerOpen || !isDesktop() || state.settingsOpen || appStore.connection.state !== 'connected') return;
+      if (state.chatPickerOpen || !isDesktop() || state.settingsOpen || !appStore.isConnected) return;
       if (event.target.closest('button,input,textarea,a,[contenteditable="true"],.chat,.search-hit,.bubble,.media-tile,.link-card,.modal,.chat-controls,.image-viewer')) return;
       if (event.target.closest('.sidebar')) activateChatPane();
       else if (event.target.closest('.conversation')) activateConversationPane();

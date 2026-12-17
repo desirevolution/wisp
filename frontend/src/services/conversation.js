@@ -1,5 +1,5 @@
 import {sessionOutbox} from './outbox.js';
-export function createConversation({ app, state, messages, route, appStore, chatStore, apiJson, chatSignal = () => undefined, onRetryMedia, onReply, onReaction, onQuote }) {
+export function createConversation({ app, state, messages, route, appStore, apiJson, chatSignal = () => undefined, onRetryMedia, onReply, onReaction, onQuote }) {
   let scrollInput = 0;
   let initialScrollTimer = null;
   let initialScrollObserver = null;
@@ -87,14 +87,14 @@ export function createConversation({ app, state, messages, route, appStore, chat
     if (!el) return null;
     el.chatId=route.selectedChatId;
     el.messages = sessionOutbox.merge(route.selectedChatId,state.messages);
-    el.sendEnabled = appStore.sendEnabled && !appStore.mirrorOnly && appStore.connection.state === 'connected';
+    el.sendEnabled = appStore.canSend;
     el.pendingReactions = state.pendingReactions;
-    el.hasOlder = messages.get(route.selectedChatId)?.hasOlder;
+    el.hasOlder = state.activeTimeline?.hasOlder;
     el.loading = loading;
     el.loadingOlder = state.loadingOlder;
     el.olderError = state.olderLoadError;
     el.hasSelection = Boolean(route.selectedChatId);
-    el.isGroup = chatStore.chats.find(chat => chat.id === route.selectedChatId)?.type === 'group';
+    el.isGroup = state.listedChat?.type === 'group';
     await el.updateComplete;
     if (!current()) return null;
     if(!state.chatPreparing)wireInitialMediaScroll(el);
@@ -130,7 +130,7 @@ export function createConversation({ app, state, messages, route, appStore, chat
   }
 
   async function loadOlder() {
-    if (state.chatPreparing || !route.selectedChatId || state.loadingOlder || !messages.get(route.selectedChatId)?.hasOlder || !state.messages.length) return;
+    if (state.chatPreparing || !route.selectedChatId || state.loadingOlder || !state.activeTimeline?.hasOlder || !state.messages.length) return;
     const chatId = route.selectedChatId;
     const signal = chatSignal();
     state.loadingOlder = true;
@@ -233,7 +233,7 @@ export function createConversation({ app, state, messages, route, appStore, chat
     else if (state.scrollMode !== 'initial') state.scrollMode = 'follow';
     const current = currentView();
     const go = () => {
-      if (!current() || !['initial','follow'].includes(state.scrollMode) || appStore.connection.state!=='connected') return;
+      if (!current() || !['initial','follow'].includes(state.scrollMode) || !appStore.isConnected) return;
       setScrollTop(el, el.scrollHeight);
       state.newWhileReading = 0;
       updateNewButton();

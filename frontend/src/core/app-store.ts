@@ -38,6 +38,19 @@ export class AppStore extends Store {
     this.notify();
   }
 
+  get isConnected() {
+    return this.connection.state === 'connected';
+  }
+
+  // Configuration survives a disconnect. Network actions also require a connection.
+  get sendingAllowed() {
+    return this.sendEnabled && !this.mirrorOnly;
+  }
+
+  get canSend() {
+    return this.isConnected && this.sendingAllowed;
+  }
+
   applyStatus(status: Status) {
     this.version = status.version || 'dev';
     this.update = status.update;

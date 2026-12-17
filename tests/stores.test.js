@@ -65,3 +65,36 @@ test('fragment targets are decoded once and unrelated URL data survives',()=>{
   assert.equal(win.location.href,'https://wisp.test/?lang=de#x=y');
   assert.equal(consumeLaunchTarget(win),null);
 });
+
+test('sending permission survives disconnects and mirror mode overrides enabled sending',()=>{
+ const app=new AppStore();
+ for(const sendEnabled of [false,true]){
+  for(const mirrorOnly of [false,true]){
+   app.applyConfig({sendEnabled,mirrorOnly});
+   for(const state of ['starting','connected','reconnecting','disconnected','connected']){
+    app.connection={...app.connection,state};
+    assert.equal(app.isConnected,state==='connected');
+    assert.equal(app.sendingAllowed,sendEnabled&&!mirrorOnly);
+    assert.equal(app.canSend,state==='connected'&&sendEnabled&&!mirrorOnly);
+   }
+  }
+ }
+});
+
+test('derived send state follows status refreshes and partial configuration without extra notifications',()=>{
+ const app=new AppStore();
+ let updates=0;
+ app.subscribe(()=>updates++);
+ const whatsapp={...app.connection,state:'connected'};
+ app.applyStatus({whatsapp,send:{enabled:true}});
+ assert.equal(app.canSend,true);
+ app.applyConfig({mirrorOnly:true});
+ assert.equal(app.canSend,false);
+ app.applyStatus({whatsapp,send:{enabled:true}});
+ assert.equal(app.canSend,false);
+ app.applyConfig({mirrorOnly:false});
+ assert.equal(app.canSend,true);
+ app.applyStatus({whatsapp});
+ assert.equal(app.canSend,false);
+ assert.equal(updates,5);
+});

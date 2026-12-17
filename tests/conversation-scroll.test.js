@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {AppStore} from '../frontend/src/core/app-store.ts';
 import {createConversation} from '../frontend/src/services/conversation.js';
 
 function setup(t,scrollTop=300){
@@ -16,10 +17,12 @@ function setup(t,scrollTop=300){
  const el={tagName:'WISP-MESSAGE-LIST',dataset:{},scrollTop,scrollHeight:1000,clientHeight:400,
   getBoundingClientRect:()=>({top:0}),querySelectorAll:()=>[node],
   addEventListener:(name,fn)=>{events[name]=fn}};
+ const appStore=new AppStore();
+ appStore.connection={...appStore.connection,state:"connected"};
  const view=createConversation({route,state,chatSignal:()=>signal,app:{querySelector:q=>q==='#messages'?el:null},
-  messages:new Map(),chatStore:{chats:[]},appStore:{connection:{state:'connected'}}});
+  messages:new Map(),appStore});
  view.wireMessageList();
- return {el,state,route,frames,events,refresh:view.refreshMessages,move:y=>{top=y},reopen:()=>{signal=new AbortController().signal}};
+ return {el,state,route,frames,events,appStore,refresh:view.refreshMessages,move:y=>{top=y},reopen:()=>{signal=new AbortController().signal}};
 }
 
 test('follow holds the same message offset when reading older messages',async t=>{
@@ -68,4 +71,22 @@ test('explicit scroll input during rendering takes precedence',async t=>{
  x.events.wheel();x.el.scrollTop=240;
  await pending;
  assert.equal(x.el.scrollTop,240);
+});
+
+test('message list reads the current timeline, group and send state on every refresh',async t=>{
+ const x=setup(t);
+ x.state.activeTimeline={hasOlder:true};
+ x.state.listedChat={type:'group'};
+ x.appStore.applyConfig({sendEnabled:true});
+ await x.refresh();
+ assert.equal(x.el.hasOlder,true);
+ assert.equal(x.el.isGroup,true);
+ assert.equal(x.el.sendEnabled,true);
+ x.state.activeTimeline={hasOlder:false};
+ x.state.listedChat={type:'private'};
+ x.appStore.applyConfig({mirrorOnly:true});
+ await x.refresh();
+ assert.equal(x.el.hasOlder,false);
+ assert.equal(x.el.isGroup,false);
+ assert.equal(x.el.sendEnabled,false);
 });
