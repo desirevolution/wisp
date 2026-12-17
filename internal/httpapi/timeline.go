@@ -178,8 +178,8 @@ func (s *Server) enrichTimeline(r *http.Request, rows []map[string]any) {
 			messageID, _ := msg["id"].(string)
 			kind, _ := msg["type"].(string)
 			status, _ := msg["media_status"].(string)
-			if messageID != "" {
-				s.queueVisibleMedia(messageID, kind, status)
+			if messageID != "" && !s.queueVisibleMedia(messageID, kind, status) {
+				msg["media_deferred"] = true
 			}
 		}
 	}

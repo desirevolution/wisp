@@ -118,3 +118,49 @@ func TestDownloadMediaCraftedIDStaysInMediaRoot(t *testing.T) {
 		t.Fatalf("path traversal: wrote %v outside media root", outside)
 	}
 }
+
+func TestRestoreMissingMediaOnce(t *testing.T) {
+	s, f, d := mediaTestService(t)
+	f.downloadErr = nil
+	s.rememberMedia("m", d)
+	if _, err := s.store.MediaReady("m", "image/jpeg", "missing.jpg", filepath.Join(t.TempDir(), "missing.jpg"), 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureMedia("m"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PrefetchMedia("m"); err != nil {
+		t.Fatal(err)
+	}
+	if f.downloads != 1 {
+		t.Fatalf("downloads: %d", f.downloads)
+	}
+}
+
+func TestRetryFallbackSharesFetch(t *testing.T) {
+	s, _, d := mediaTestService(t)
+	s.rememberMedia("m", d)
+	gate := make(chan struct{})
+	g := &gatedDownload{gate: gate, started: make(chan struct{}, 1)}
+	g.errorReceipt = fs.ErrNotExist
+	s.mediaIO = g
+	if err := s.RetryMedia("m"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-g.started:
+	case <-time.After(2 * time.Second):
+		close(gate)
+		t.Fatal("fallback did not start")
+	}
+	err := s.RetryMedia("m")
+	result := make(chan error, 1)
+	go func() { result <- s.EnsureMedia("m") }()
+	close(gate)
+	if e := <-result; e != nil || err != nil {
+		t.Fatal(e, err)
+	}
+	if g.downloads != 1 || g.requests != 1 {
+		t.Fatalf("downloads=%d receipts=%d", g.downloads, g.requests)
+	}
+}

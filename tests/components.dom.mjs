@@ -66,6 +66,12 @@ document.body.append(composer);
 composer.setReply({id:'photo',type:'image',media_id:'photo/id',sender_name:'Bea',body:'A caption'});
 await composer.updateComplete;
 assert.equal(composer.querySelector('.reply-draft .quote-thumbnail').getAttribute('src'),'/api/media/photo%2Fid');
+// Only queue overflow should bypass the pending placeholder.
+const pendingPhoto={...original,id:'pending-photo',type:'image',has_media:1,media_id:'photo/id',media_status:'pending'};
+list.messages=[pendingPhoto];await list.updateComplete;
+assert.equal(list.querySelector('.inline-image'),null);
+list.messages=[{...pendingPhoto,media_deferred:true}];await list.updateComplete;
+assert.equal(list.querySelector('.inline-image')?.getAttribute('src'),'/api/media/photo%2Fid');
 list.messages=[{...original,id:'image-reply',body:'Nice!',reply:{message_id:'photo',type:'image',media_id:'photo/id',sender_name:'Bea',body:'A caption'}}];
 await list.updateComplete;
 const thumbnail=list.querySelector('.quoted-message .quote-thumbnail');

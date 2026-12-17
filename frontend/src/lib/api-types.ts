@@ -107,6 +107,7 @@ export interface MessageRow extends MessageFields {
   created_at: number;
   media_id: string | null;
   media_status: string | null;
+  media_deferred?: boolean;
   media_mime: string | null;
   media_filename: string | null;
   mime_type: string | null;

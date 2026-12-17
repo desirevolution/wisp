@@ -491,7 +491,7 @@ func (s *Service) onMessage(e *events.Message) {
 		s.publishLiveMessage(m)
 	}
 	if mediaDownload != nil {
-		go s.downloadMedia(m.ID, m.ChatID, mediaDownload)
+		go s.EnsureMedia(m.ID)
 	}
 }
 
@@ -1441,14 +1441,9 @@ func (s *Service) mediaDownloadable(messageID string) (whatsmeow.DownloadableMes
 // Concurrent requests for the same object share one download instead of every
 // fetch waiting behind a single mutex.
 func (s *Service) EnsureMedia(messageID string) error {
-	if s.mediaRetryActive(messageID) {
-		return fmt.Errorf("waiting for WhatsApp media retry")
-	}
 	job, leader := s.beginMediaFetch(messageID)
 	if leader {
-		job.err = s.fetchMedia(messageID)
-		close(job.done)
-		s.finishMediaFetch(messageID)
+		s.finishMediaFetch(messageID, job, s.fetchMedia(messageID))
 	}
 	<-job.done
 	return job.err
@@ -1474,13 +1469,18 @@ func (s *Service) beginMediaFetch(messageID string) (*mediaFetchJob, bool) {
 	return job, true
 }
 
-func (s *Service) finishMediaFetch(messageID string) {
+func (s *Service) finishMediaFetch(messageID string, job *mediaFetchJob, err error) {
 	s.mediaFetchMu.Lock()
 	defer s.mediaFetchMu.Unlock()
 	delete(s.mediaFetchJobs, messageID)
+	job.err = err
+	close(job.done)
 }
 
 func (s *Service) fetchMedia(messageID string) error {
+	if s.mediaRetryActive(messageID) {
+		return fmt.Errorf("waiting for WhatsApp media retry")
+	}
 	row, err := s.store.MediaByMessage(messageID)
 	if err != nil {
 		return err
@@ -1497,8 +1497,10 @@ func (s *Service) fetchMedia(messageID string) error {
 	}
 
 	s.downloadMedia(messageID, row.ChatID, dl)
-
-	row, err = s.store.MediaByMessage(messageID)
+	return s.mediaFetchResult(messageID)
+}
+func (s *Service) mediaFetchResult(messageID string) error {
+	row, err := s.store.MediaByMessage(messageID)
 	if err != nil {
 		return err
 	}
@@ -1512,27 +1514,36 @@ func (s *Service) fetchMedia(messageID string) error {
 }
 
 func (s *Service) RetryMedia(messageID string) error {
+	job, leader := s.beginMediaFetch(messageID)
+	if !leader {
+		return nil
+	}
+	// The pending receipt guards the asynchronous refresh. If sending it
+	// fails, keep ownership until the fallback download has finished.
 	if s.mediaRetryActive(messageID) {
+		s.finishMediaFetch(messageID, job, fmt.Errorf("waiting for WhatsApp media retry"))
 		return nil
 	}
 	dl, err := s.mediaDownloadable(messageID)
-	if err != nil {
-		return err
+	if err == nil {
+		err = s.store.MediaPending(messageID)
 	}
-	// Historical CDN descriptors can expire or point at ciphertext that no
-	// longer matches the stored hash. Ask WhatsApp for a refreshed descriptor
-	// first instead of immediately repeating the same doomed download.
-	if err := s.store.MediaPending(messageID); err != nil {
+	if err != nil {
+		s.finishMediaFetch(messageID, job, err)
 		return err
 	}
 	if s.requestMediaRetry(messageID, dl) {
+		s.finishMediaFetch(messageID, job, s.mediaFetchResult(messageID))
 		return nil
 	}
-	// A receipt failure must not recursively request another receipt.
 	row, err := s.store.MediaByMessage(messageID)
 	if err != nil {
+		s.finishMediaFetch(messageID, job, err)
 		return err
 	}
-	go s.downloadMediaAttempt(messageID, row.ChatID, dl, false)
+	go func() {
+		s.downloadMediaAttempt(messageID, row.ChatID, dl, false)
+		s.finishMediaFetch(messageID, job, s.mediaFetchResult(messageID))
+	}()
 	return nil
 }

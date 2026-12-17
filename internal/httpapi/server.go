@@ -46,27 +46,34 @@ func New(st *store.Store, wa *whatsapp.Service, b *events.Bus, mq *mqttsvc.Servi
 	return &Server{st: st, wa: wa, bus: b, mqtt: mq, push: push, assets: assets, public: public, mediaQueued: make(map[string]struct{})}
 }
 
+const maxMediaPrefetch = 32
+
 // queueVisibleMedia starts lazy downloads only for visual media that the current
 // message page exposes. This avoids downloading the whole history while making
 // the unchanged frontend receive its normal media SSE update once the file is ready.
-func (s *Server) queueVisibleMedia(messageID, kind, status string) {
+func (s *Server) queueVisibleMedia(messageID, kind, status string) bool {
 	// History imports create media rows as pending before any download has
 	// started. Therefore pending must be eligible for this lazy queue. The
 	// in-memory mediaQueued set below prevents duplicate queue work while a
 	// visible item is being fetched. Failed items still require explicit retry.
 	if status == "ready" || status == "failed" {
-		return
+		return true
 	}
 	switch kind {
 	case "image", "video", "sticker":
 	default:
-		return
+		return true
 	}
 
 	s.mediaQueueMu.Lock()
 	if _, exists := s.mediaQueued[messageID]; exists {
 		s.mediaQueueMu.Unlock()
-		return
+		return true
+	}
+	// Include running prefetches in the bound. Never block a timeline response.
+	if len(s.mediaQueued) >= maxMediaPrefetch {
+		s.mediaQueueMu.Unlock()
+		return false
 	}
 	s.mediaQueued[messageID] = struct{}{}
 	s.mediaQueueMu.Unlock()
@@ -82,6 +89,7 @@ func (s *Server) queueVisibleMedia(messageID, kind, status string) {
 			return
 		}
 	}()
+	return true
 }
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
@@ -527,7 +535,15 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 
 	// Historical media is intentionally not downloaded during bootstrap. Fetch it
 	// on first access, cache it locally, then serve it in this same request.
-	if row.Status != "ready" || !row.Path.Valid {
+	var f *os.File
+	if row.Status == "ready" && row.Path.Valid {
+		f, err = os.Open(row.Path.String)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			jsonOut(w, 404, map[string]string{"error": "Media not found"})
+			return
+		}
+	}
+	if f == nil {
 		if err := s.wa.EnsureMedia(row.MessageID); err != nil {
 			log.Printf("[media] lazy fetch failed id=%s message=%s: %v\n", row.ID, row.MessageID, err)
 			jsonOut(w, 409, map[string]string{"error": err.Error()})
@@ -538,9 +554,8 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, 404, map[string]string{"error": "Media not found after fetch"})
 			return
 		}
+		f, err = os.Open(row.Path.String)
 	}
-
-	f, err := os.Open(row.Path.String)
 	if err != nil {
 		jsonOut(w, 404, map[string]string{"error": "Media not found"})
 		return
