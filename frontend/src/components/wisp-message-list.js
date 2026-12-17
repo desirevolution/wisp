@@ -1,3 +1,4 @@
+import { navigateMenu } from '../lib/menu-keys.js';
 import { keyed } from 'lit/directives/keyed.js';
 import { replyThumbnail } from '../lib/reply-thumbnail.js';
 import { LitElement, html, nothing } from 'lit';
@@ -155,17 +156,8 @@ export class WispMessageList extends LitElement {
   }
   panelKey(e){
     if(e.key==='Escape'){e.preventDefault();e.stopPropagation();this.closePanel();return}
-    if(e.key==='Tab'){
-      const buttons=[...e.currentTarget.querySelectorAll('button:not(:disabled):not([tabindex="-1"])')].filter(button=>button.getClientRects().length);
-      if(!buttons.length)return;
-      const index=buttons.indexOf(document.activeElement);
-      if((e.shiftKey&&index<=0)||(!e.shiftKey&&index===buttons.length-1)){e.preventDefault();buttons[e.shiftKey?buttons.length-1:0].focus()}
-    }
-    if(['ArrowUp','ArrowDown','Home','End'].includes(e.key)){
-      const buttons=[...e.currentTarget.querySelectorAll('button:not(:disabled):not([tabindex="-1"])')].filter(button=>button.getClientRects().length);
-      if(buttons.length){e.preventDefault();const index=buttons.indexOf(document.activeElement);buttons[e.key==='Home'?0:e.key==='End'?buttons.length-1:(index+(e.key==='ArrowUp'?-1:1)+buttons.length)%buttons.length].focus()}
-    }
-    if(['ArrowUp','ArrowDown','Home','End','Enter',' '].includes(e.key))e.stopPropagation();
+    navigateMenu(e);
+    if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
   }
   setReaction(m,emoji){
     if(!this.sendEnabled||this.pendingReactions.has(m.id))return;
@@ -278,7 +270,10 @@ export class WispMessageList extends LitElement {
               ${m.deleted?html`<div class="deleted-label">Message deleted</div>${m.type!=='deleted'?html`<button class="deleted-toggle" aria-expanded=${this.expanded.has(m.id)} @click=${()=>this.toggleDeleted(m.id)}>${this.expanded.has(m.id)?'Hide deleted message':'Show deleted message'}</button>`:null}`:null}
               ${!m.deleted||this.expanded.has(m.id)?html`${m.reply?this.quote(m.reply,`quote:${m.id}`):null}${this._media(m)}${isLocation?this.location(m):m.body?html`<div class="body"><span class="message-text">${unsafeHTML(linkify(m.body))}</span>${this.timestamp(m,true)}</div>`:null}${this.editHistory(m)}`:null}
               ${!inlineTime?this.timestamp(m):null}
-              ${m.outbox&&m.outbox.status!=='confirmed'?html`<div class="outbox-status ${m.outbox.status==='failed'?'failed':''}" role="status">${m.outbox.status==='failed'?html`<span>${m.outbox.error}</span><button type="button" @click=${()=>this.emit('outbox-retry',{id:m.outbox.id})}>Retry send</button>`:html`<span class="sync-spinner" aria-hidden="true"></span><span>${m.outbox.status==='queued'?'Waiting to send…':'Sending…'}</span>`}</div>`:nothing}
+              ${m.outbox&&m.outbox.status!=='confirmed'?html`<div class="outbox-status ${m.outbox.status==='failed'?'failed':''}" role="status">${m.outbox.status==='failed'?html`<div class="send-failure">
+                <strong>${m.outbox.restored ? 'Delivery unconfirmed' : 'Send attempt failed'}</strong>
+                <span>${m.outbox.error || 'Check your connection and retry.'}</span>
+              </div><button type="button" @click=${()=>this.emit('outbox-retry',{id:m.outbox.id})}>Retry send</button>`:html`<span class="sync-spinner" aria-hidden="true"></span><span>${m.outbox.status==='queued'?'Waiting to send…':'Sending…'}</span>`}</div>`:nothing}
             </div>
             ${!m.deleted||this.expanded.has(m.id)?this.reactionChips(m):null}</div>
             ${this.sendEnabled&&!m.deleted&&!m.outbox?html`<div class="message-actions"><button type="button" class="reaction-action desktop-message-action" aria-label="React to message" title="Add reaction" ?disabled=${this.pendingReactions.has(m.id)} @click=${e=>this.openPanel('picker',m,e)}>${icon('smile')}</button></div>`:nothing}

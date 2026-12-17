@@ -1,3 +1,4 @@
+import { navigateMenu } from '../lib/menu-keys.js';
 import { LitElement, html } from 'lit';
 import { icon } from '../lib/icons.js';
 import { apiJson } from '../lib/api.ts';
@@ -37,11 +38,7 @@ export class WispChatControls extends LitElement {
  keydown(e){
   e.stopPropagation();
   if(e.key==='Escape'){e.preventDefault();this.close();return}
-  if(!this._popup)return;
-  const buttons=[...this.querySelectorAll('button:not(:disabled)')].filter(button=>button.getClientRects().length),index=buttons.indexOf(document.activeElement);
-  if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){
-   e.preventDefault();buttons[e.key==='Home'?0:e.key==='End'?buttons.length-1:(index+(e.key==='ArrowUp'?-1:1)+buttons.length)%buttons.length]?.focus();
-  }else if(e.key==='Tab'){e.preventDefault();buttons[(index+(e.shiftKey?-1:1)+buttons.length)%buttons.length]?.focus()}
+  navigateMenu(e);
  }
  hide(){if(!this.mode)return;this.querySelector('dialog')?.close();this.mode=null;document.querySelector('#chatMenuBtn')?.setAttribute('aria-expanded','false');this._returnFocus?.isConnected&&this._returnFocus.focus({preventScroll:true})}
  close(){if(!this.busy)this.emit('chat-controls-close')}

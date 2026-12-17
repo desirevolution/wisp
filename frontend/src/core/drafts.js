@@ -44,7 +44,15 @@ export function createDrafts({ storage = browserStorage(), account='' } = {}) {
     return true;
   }
   const hasUnpersistedImages = () => [...entries.values()].some(draft => draft.image || draft.preparingImage);
-  return { get, update, invalidate, hasUnpersistedImages, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
+  // Reading the sidebar should not allocate an empty draft for every chat.
+  function preview(chat) {
+    const draft = entries.get(chat) ?? (Object.hasOwn(saved, chat) ? saved[chat] : null);
+    if (!draft) return '';
+    const text = typeof draft.text === 'string' ? draft.text.trim().slice(0, 140) : '';
+    if (draft.image?.file || draft.preparingImage) return text ? `Photo · ${text}` : 'Photo';
+    return text || (typeof draft.reply?.message_id === 'string' ? 'Reply' : '');
+  }
+  return { get, preview, update, invalidate, hasUnpersistedImages, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
 }
 export let sessionDrafts=createDrafts({storage:null});
 export function bindDrafts(account){sessionDrafts=createDrafts({account})}

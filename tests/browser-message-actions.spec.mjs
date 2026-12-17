@@ -61,7 +61,14 @@ try{
  assert.equal(await p.evaluate(()=>window.writes[0].text),rows()[0].body);assert.equal(await p.locator('#appToast').textContent(),'Text copied');
  await more(p,'caption');assert.ok(await p.getByRole('button',{name:'Copy text',exact:true}).isVisible());await p.getByRole('button',{name:'Copy image',exact:true}).click();await p.waitForFunction(()=>!document.querySelector('.message-popover'));
  const copied=await p.evaluate(()=>window.writes.at(-1));assert.equal(copied.type,'image/png');assert.deepEqual(copied.header,[137,80,78,71,13,10,26,10]);assert.ok(copied.size>20);
- await more(p,'photo');assert.equal(await p.getByRole('button',{name:'Copy text',exact:true}).count(),0);await p.keyboard.press('Escape');assert.equal(await p.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Message actions');
+ await more(p,'photo');
+ await p.keyboard.press('Home');
+ const firstAction = await p.evaluate(()=>document.activeElement.outerHTML);
+ await p.keyboard.press('Shift+Tab');
+ assert.notEqual(await p.evaluate(()=>document.activeElement.outerHTML),firstAction);
+ await p.keyboard.press('Tab');
+ assert.equal(await p.evaluate(()=>document.activeElement.outerHTML),firstAction);
+ assert.equal(await p.getByRole('button',{name:'Copy text',exact:true}).count(),0);await p.keyboard.press('Escape');assert.equal(await p.evaluate(()=>document.activeElement.getAttribute('aria-label')),'Message actions');
  await p.evaluate(()=>window.rejectCopy=true);await more(p,'caption');await p.getByRole('button',{name:'Copy image',exact:true}).click();await p.getByRole('alert').waitFor();
  const download=p.waitForEvent('download');await p.getByRole('button',{name:'Download image',exact:true}).click();assert.ok((await download).suggestedFilename().startsWith('wisp-image-'));
  await p.evaluate(()=>{window.rejectCopy=false;navigator.clipboard.write=undefined});await more(p,'photo');await p.getByRole('button',{name:'Copy image',exact:true}).click();await p.getByRole('button',{name:'Download image',exact:true}).waitFor();await p.keyboard.press('Escape');

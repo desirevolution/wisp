@@ -33,3 +33,18 @@ test('clearing a draft keeps other chats', () => {
   assert.equal(final['chat-a'], undefined);
   assert.equal(final['chat-b'].text, 'draft B');
 });
+
+test('sidebar previews respect account, reply, attachment and invalidation', () => {
+  const storage = fakeStorage();
+  const drafts = createDrafts({storage, account:'a'});
+  drafts.update('chat',{text:'   '});
+  assert.equal(drafts.preview('chat'),'');
+  drafts.update('chat',{reply:{message_id:'1'}});
+  assert.equal(drafts.preview('chat'),'Reply');
+  drafts.update('chat',{text:' Hi ',image:{file:{},url:'blob:test'}});
+  assert.equal(drafts.preview('chat'),'Photo · Hi');
+  assert.equal(createDrafts({storage,account:'a'}).preview('chat'),'Hi');
+  assert.equal(createDrafts({storage,account:'b'}).preview('chat'),'');
+  drafts.invalidate('chat',1);
+  assert.equal(drafts.preview('chat'),'');
+});

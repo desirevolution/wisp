@@ -659,3 +659,10 @@ dialog.chat-controls::backdrop{background:#0009}
  .bubble{padding:6px 10px 5px}
  .message-row{margin-bottom:6px}
 }
+
+.chat .draft-label{color:var(--accent);font-weight:600}
+.send-failure{display:grid;gap:2px;min-width:0;text-align:left;overflow-wrap:anywhere}
+@media(max-width:800px),(pointer:coarse){
+  .outbox-status button,.reply-draft button,.image-draft button,.reaction-panel-head button,
+  .chat-controls header button,.retry-media{min-width:44px;min-height:44px}
+}

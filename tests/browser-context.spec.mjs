@@ -115,6 +115,8 @@ try{
  await row('m1').hover();await row('m1').getByRole('button',{name:'Message actions',exact:true}).click();await page.getByRole('button',{name:'Reply',exact:true}).click();
  await page.locator('.reply-draft').waitFor();await page.locator('#composerInput').fill('Entwurf A');
  await page.locator(`[data-id="${other}"]`).click();await page.locator('#composerInput').fill('Entwurf B');
+ assert.equal(await page.locator(`[data-id="${chat}"] .preview`).innerText(),'Draft: Entwurf A');
+ assert.equal(await page.locator('.chat.active .draft-label').count(),0);
  await page.locator(`[data-id="${chat}"]`).click();await page.waitForFunction(()=>!document.querySelector('#app').classList.contains('chat-preparing'));assert.equal(await page.locator('#composerInput').inputValue(),'Entwurf A');assert.ok(await page.locator('.reply-draft').isVisible());
  await page.locator('#composerInput').press('Escape');assert.equal(await page.locator('.reply-draft').count(),0);assert.equal(await page.locator('#composerInput').inputValue(),'Entwurf A');
  await row('m1').hover();await row('m1').getByRole('button',{name:'Message actions',exact:true}).click();await page.getByRole('button',{name:'Reply',exact:true}).click();

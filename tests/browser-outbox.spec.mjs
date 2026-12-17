@@ -56,7 +56,7 @@ try{
   assert.equal(await page.locator(`[data-message-id="${first.client}"]`).count(),1);
   gate=null;release();await page.waitForFunction(()=>!document.querySelector('.outbox-status'));
   assert.equal(attempts.length,2);assert.equal(await page.locator('#composerInput').inputValue(),'New draft stays untouched');assert.equal(await page.locator(`[data-message-id="${first.client}"]`).count(),1);
-  fail=true;await page.locator('#composerInput').fill('Will fail');await page.locator('#sendBtn').click();await page.getByText('Provider unavailable',{exact:true}).waitFor();await waitAttempts(3);const failedId=attempts.at(-1).client;
+  fail=true;await page.locator('#composerInput').fill('Will fail');await page.locator('#sendBtn').click();await page.getByText('Provider unavailable',{exact:true}).waitFor();await page.getByText('Send attempt failed',{exact:true}).waitFor();await waitAttempts(3);const failedId=attempts.at(-1).client;
   await page.locator('#composerInput').fill('Keep this while retrying');fail=false;await page.getByRole('button',{name:'Retry send',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('.outbox-status'));
   assert.equal(attempts.at(-1).client,failedId);assert.equal(await page.locator('#composerInput').inputValue(),'Keep this while retrying');assert.equal(await page.locator(`[data-message-id="${failedId}"]`).count(),1);
   // A delayed image moves from preview into its outgoing bubble immediately.
@@ -67,6 +67,7 @@ try{
   await page.locator('#composerInput').fill('Draft during photo upload');
   // Reopening restores the persisted image snapshot without automatically resending it.
   await page.reload();await page.locator('#composerInput').waitFor();await page.getByRole('button',{name:'Retry send',exact:true}).waitFor();
+  await page.getByText('Delivery unconfirmed',{exact:true}).waitFor();
   assert.equal(await page.locator('#composerInput').inputValue(),'Draft during photo upload');assert.equal(attempts.at(-1).client,imageId);
   assert.ok((await page.locator(`[data-message-id="${imageId}"] img`).getAttribute('src')).startsWith('blob:'));
   let releaseImage;imageGate=new Promise(done=>releaseImage=done);gate=null;release();await page.getByRole('button',{name:'Retry send',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('.outbox-status'));
