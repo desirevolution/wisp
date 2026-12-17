@@ -69,14 +69,30 @@ func (s *Service) Start() {
 		return
 	}
 	s.started = true
+	s.lifecycle.Unlock()
+	s.Reload()
+}
+
+// Called with lifecycle held. Disabled deployments need neither the event
+// consumers nor the reconnect ticker.
+func (s *Service) setSubscriptions(active bool) {
+	if !active {
+		for _, id := range s.subIDs {
+			s.bus.Unsubscribe(id)
+		}
+		s.subIDs = nil
+		return
+	}
+	if !s.started || len(s.subIDs) != 0 {
+		return
+	}
 	messageID, messages := s.bus.SubscribeReliable("message")
 	connectionID, connections := s.bus.SubscribeReliable("connection")
 	s.subIDs = []int{messageID, connectionID}
 	s.wg.Add(1)
 	go func() { defer s.wg.Done(); s.runEvents(messages, connections) }()
-	s.lifecycle.Unlock()
-	s.Reload()
 }
+
 func (s *Service) Close() {
 	s.lifecycle.Lock()
 	if s.closed {
@@ -85,9 +101,7 @@ func (s *Service) Close() {
 	}
 	s.closed = true
 	close(s.stop)
-	for _, id := range s.subIDs {
-		s.bus.Unsubscribe(id)
-	}
+	s.setSubscriptions(false)
 	s.mu.Lock()
 	c := s.client
 	s.client = nil
@@ -137,6 +151,7 @@ func (s *Service) Reload() {
 	if previous != nil {
 		previous.Disconnect(250)
 	}
+	s.setSubscriptions(enabled && broker != "")
 	if !enabled || broker == "" {
 		return
 	}

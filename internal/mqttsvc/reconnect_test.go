@@ -172,6 +172,9 @@ func TestRealMQTTBrokerRestartAndMessageBurst(t *testing.T) {
 	await(t, "initial connection", func() bool { return s.Status().Connected })
 	s.bus.Publish(events.Event{Type: "message", Data: model.Message{ChatID: "c", Body: "before"}})
 	receiveText(t, first, "before")
+	// The broker exposes the packet before writing PUBACK. Let the client
+	// finish both initial publishes before simulating an idle disconnect.
+	await(t, "status and pre-outage acknowledgments", func() bool { return s.Status().Published >= 2 })
 	first.close()
 	await(t, "disconnection", func() bool { return !s.Status().Connected })
 	s.bus.Publish(events.Event{Type: "message", Data: model.Message{ChatID: "c", Body: "during outage"}})
@@ -322,5 +325,27 @@ func TestCloseDuringInitialRetryAndSecretRedaction(t *testing.T) {
 	}
 	if reason := redactError(errors.New("tcp://user:password@host: connection refused"), []string{"password"}); strings.Contains(reason, "password") {
 		t.Fatal(reason)
+	}
+}
+
+func TestSubscriptionsFollowMQTTConfiguration(t *testing.T) {
+	s := mqttService(t, "127.0.0.1:1")
+	defer s.Close()
+	s.newClient = func(opts *mqtt.ClientOptions) mqtt.Client { return &callbackClient{opts: opts} }
+	s.st.SetConfigOverride("mqttEnabled", "false")
+	s.Start()
+	if len(s.subIDs) != 0 {
+		t.Fatal("disabled MQTT subscribed to events")
+	}
+	s.st.SetConfigOverride("mqttEnabled", "true")
+	s.Reload()
+	s.Reload()
+	if len(s.subIDs) != 2 {
+		t.Fatal("expected one subscription per event type")
+	}
+	s.st.SetConfigOverride("mqttEnabled", "false")
+	s.Reload()
+	if len(s.subIDs) != 0 {
+		t.Fatal("disabled MQTT retained subscriptions")
 	}
 }

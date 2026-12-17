@@ -123,7 +123,15 @@ func (s *Service) run(ch <-chan events.Event) {
 	}
 }
 func (s *Service) notify(m model.Message) {
-	if m.Silent || s.st.ChatMuted(m.ChatID) {
+	if m.Silent {
+		return
+	}
+	subs, err := s.st.PushSubscriptions()
+	if err != nil {
+		log.Printf("[push] load subscriptions: %v\n", err)
+		return
+	}
+	if len(subs) == 0 || s.st.ChatMuted(m.ChatID) {
 		return
 	}
 	title := strings.TrimSpace(s.st.ChatName(m.ChatID))
@@ -159,11 +167,6 @@ func (s *Service) notify(m model.Message) {
 	b, err := marshalPayload(payload{Title: title, Body: body, ChatID: m.ChatID, MessageID: m.ID})
 	if err != nil {
 		log.Printf("[push] message=%s payload: %v\n", m.ID, err)
-		return
-	}
-	subs, err := s.st.PushSubscriptions()
-	if err != nil {
-		log.Printf("[push] load subscriptions: %v\n", err)
 		return
 	}
 	// Fan out concurrently, with a bounded number of provider requests. Finish

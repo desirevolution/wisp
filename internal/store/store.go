@@ -122,7 +122,15 @@ func (s *Store) save(m model.Message, chatName, chatType string, live bool) (boo
 		return false, e
 	}
 	defer tx.Rollback()
-	_, e = tx.Exec(`INSERT INTO chats(id,name,type,last_message_at,created_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=CASE WHEN excluded.name<>'' THEN excluded.name ELSE chats.name END,type=CASE WHEN excluded.type<>'' THEN excluded.type ELSE chats.type END,last_message_at=MAX(COALESCE(chats.last_message_at,0),excluded.last_message_at),updated_at=excluded.updated_at`, m.ChatID, chatName, chatType, m.Timestamp, now, now)
+	_, e = tx.Exec(`INSERT INTO chats(id,name,type,last_message_at,created_at,updated_at) VALUES(?,?,?,?,?,?)
+ ON CONFLICT(id) DO UPDATE SET
+    name=CASE WHEN excluded.name<>'' THEN excluded.name ELSE chats.name END,
+    type=CASE WHEN excluded.type<>'' THEN excluded.type ELSE chats.type END,
+    last_message_at=MAX(COALESCE(chats.last_message_at,0),excluded.last_message_at),
+    updated_at=excluded.updated_at
+ WHERE (excluded.name<>'' AND chats.name IS NOT excluded.name)
+    OR (excluded.type<>'' AND chats.type IS NOT excluded.type)
+    OR chats.last_message_at IS NULL OR excluded.last_message_at>chats.last_message_at`, m.ChatID, chatName, chatType, m.Timestamp, now, now)
 	if e != nil {
 		return false, e
 	}
@@ -140,7 +148,22 @@ func (s *Store) save(m model.Message, chatName, chatType string, live bool) (boo
 	if err != nil {
 		return false, err
 	}
-	_, e = tx.Exec(`INSERT INTO message_context(message_id,raw_payload,info_json,history_payload,original_chat,original_sender,reply_json) VALUES(?,?,?,?,?,?,?) ON CONFLICT(message_id) DO UPDATE SET raw_payload=CASE WHEN (SELECT type FROM messages WHERE id=excluded.message_id)='live_location' THEN COALESCE(message_context.raw_payload,excluded.raw_payload) ELSE COALESCE(excluded.raw_payload,message_context.raw_payload) END,info_json=COALESCE(excluded.info_json,message_context.info_json),history_payload=COALESCE(excluded.history_payload,message_context.history_payload),original_chat=CASE WHEN excluded.original_chat<>'' THEN excluded.original_chat ELSE message_context.original_chat END,original_sender=CASE WHEN excluded.original_sender<>'' THEN excluded.original_sender ELSE message_context.original_sender END,reply_json=CASE WHEN excluded.reply_json<>'null' THEN excluded.reply_json ELSE message_context.reply_json END`, m.ID, m.Raw, m.OriginalInfo, m.HistoryRaw, m.OriginalChat, m.OriginalSender, string(quote))
+	// History and live delivery may carry different parts of the same message.
+	// Keep partial updates, but skip a replay that adds no new context.
+	_, e = tx.Exec(`INSERT INTO message_context(message_id,raw_payload,info_json,history_payload,original_chat,original_sender,reply_json) VALUES(?,?,?,?,?,?,?)
+ ON CONFLICT(message_id) DO UPDATE SET
+    raw_payload=CASE WHEN (SELECT type FROM messages WHERE id=excluded.message_id)='live_location' THEN COALESCE(message_context.raw_payload,excluded.raw_payload) ELSE COALESCE(excluded.raw_payload,message_context.raw_payload) END,
+    info_json=COALESCE(excluded.info_json,message_context.info_json),
+    history_payload=COALESCE(excluded.history_payload,message_context.history_payload),
+    original_chat=CASE WHEN excluded.original_chat<>'' THEN excluded.original_chat ELSE message_context.original_chat END,
+    original_sender=CASE WHEN excluded.original_sender<>'' THEN excluded.original_sender ELSE message_context.original_sender END,
+    reply_json=CASE WHEN excluded.reply_json<>'null' THEN excluded.reply_json ELSE message_context.reply_json END
+ WHERE (excluded.raw_payload IS NOT NULL AND excluded.raw_payload IS NOT message_context.raw_payload)
+    OR (excluded.info_json IS NOT NULL AND excluded.info_json IS NOT message_context.info_json)
+    OR (excluded.history_payload IS NOT NULL AND excluded.history_payload IS NOT message_context.history_payload)
+    OR (excluded.original_chat<>'' AND excluded.original_chat<>message_context.original_chat)
+    OR (excluded.original_sender<>'' AND excluded.original_sender<>message_context.original_sender)
+    OR (excluded.reply_json<>'null' AND excluded.reply_json<>message_context.reply_json)`, m.ID, m.Raw, m.OriginalInfo, m.HistoryRaw, m.OriginalChat, m.OriginalSender, string(quote))
 	if e != nil {
 		return false, e
 	}
@@ -150,7 +173,7 @@ func (s *Store) save(m model.Message, chatName, chatType string, live bool) (boo
 	}
 	// Preserve metadata across history snapshots and live redelivery.
 	// Preserve an already-known mention list if a later partial echo omits it.
-	_, e = tx.Exec(`INSERT INTO message_mentions(message_id,jids_json) VALUES(?,?) ON CONFLICT(message_id) DO UPDATE SET jids_json=CASE WHEN excluded.jids_json NOT IN ('null','[]') THEN excluded.jids_json ELSE message_mentions.jids_json END`, m.ID, string(mentions))
+	_, e = tx.Exec(`INSERT INTO message_mentions(message_id,jids_json) VALUES(?,?) ON CONFLICT(message_id) DO UPDATE SET jids_json=excluded.jids_json WHERE excluded.jids_json NOT IN ('null','[]') AND excluded.jids_json<>message_mentions.jids_json`, m.ID, string(mentions))
 	if e != nil {
 		return false, e
 	}
@@ -419,7 +442,7 @@ func (s *Store) UpdateChatName(chat, name string) error {
 		return nil
 	}
 	chat = s.ResolveChat(chat)
-	_, err := s.DB.Exec(`UPDATE chats SET name=?,updated_at=? WHERE id=?`, name, time.Now().Unix(), chat)
+	_, err := s.DB.Exec(`UPDATE chats SET name=?,updated_at=? WHERE id=? AND name IS NOT ?`, name, time.Now().Unix(), chat, name)
 	return err
 }
 
@@ -632,7 +655,7 @@ func (s *Store) SaveMediaPayload(messageID string, payload []byte) error {
 	if len(payload) == 0 {
 		return nil
 	}
-	_, e := s.DB.Exec(`INSERT INTO media_payload(message_id,payload) VALUES(?,?) ON CONFLICT(message_id) DO UPDATE SET payload=excluded.payload`, messageID, payload)
+	_, e := s.DB.Exec(`INSERT INTO media_payload(message_id,payload) VALUES(?,?) ON CONFLICT(message_id) DO UPDATE SET payload=excluded.payload WHERE media_payload.payload IS NOT excluded.payload`, messageID, payload)
 	return e
 }
 func (s *Store) MediaPayload(messageID string) ([]byte, error) {

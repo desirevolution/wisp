@@ -18,6 +18,7 @@ type Bus struct {
 type mailbox struct {
 	mu      sync.Mutex
 	queue   []Event
+	first   [1]Event // Inline storage for isolated events, released on dequeue.
 	wake    chan struct{}
 	stop    chan struct{}
 	out     chan Event
@@ -52,12 +53,20 @@ func (b *Bus) Publish(e Event) {
 			if m.kind == "*" && !m.stopped {
 				m.stopped = true
 				m.queue = nil
+				m.first[0] = Event{}
 				close(m.stop)
 			}
 			m.mu.Unlock()
 			continue
 		}
+		if len(m.queue) == 0 {
+			m.queue = m.first[:0]
+		}
 		m.queue = append(m.queue, e)
+		if len(m.queue) == 2 {
+			// append moved the burst to a larger slice. Do not retain its first payload.
+			m.first[0] = Event{}
+		}
 		m.mu.Unlock()
 		select {
 		case m.wake <- struct{}{}:
