@@ -53,7 +53,7 @@ func TestMentionContextUnwrapsTextAndCaptions(t *testing.T) {
 		t.Fatal("invented mentions")
 	}
 }
-func mentionService(t *testing.T) *Service {
+func mentionService(t testing.TB) *Service {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "wisp.db"))
 	if err != nil {

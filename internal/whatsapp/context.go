@@ -38,6 +38,11 @@ func (s *Service) normalizeReactionActors(ctx context.Context, chat, id string) 
 	if err != nil {
 		return
 	}
+	if err := s.mergeReactionActors(ctx, chat, id, actors); err != nil {
+		log.Printf("[reaction] normalize: %v", err)
+	}
+}
+func (s *Service) mergeReactionActors(ctx context.Context, chat, id string, actors []string) error {
 	for _, raw := range actors {
 		j, err := types.ParseJID(raw)
 		if err != nil {
@@ -49,10 +54,11 @@ func (s *Service) normalizeReactionActors(ctx context.Context, chat, id string) 
 		}
 		if !canonical.IsEmpty() && canonical.String() != raw {
 			if err := s.store.MergeReactor(chat, id, raw, canonical.String()); err != nil {
-				log.Printf("[reaction] normalize: %v\n", err)
+				return err
 			}
 		}
 	}
+	return nil
 }
 
 var ErrInvalidAction = errors.New("invalid message action")

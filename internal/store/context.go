@@ -81,58 +81,6 @@ func (s *Store) ReactionTimestamp(chat, id, actor string) int64 {
 	_ = s.DB.QueryRow(`SELECT timestamp_ms FROM reactions WHERE chat_id=? AND message_id=? AND actor_id=?`, chat, id, actor).Scan(&ts)
 	return ts
 }
-func (s *Store) EnrichMessageRows(ctx context.Context, rows []map[string]any) error {
-	for _, row := range rows {
-		id, _ := row["id"].(string)
-		chat, _ := row["chat_id"].(string)
-		if id == "" || chat == "" {
-			continue
-		}
-		var raw string
-		err := s.DB.QueryRowContext(ctx, `SELECT reply_json FROM message_context WHERE message_id=?`, id).Scan(&raw)
-		if err != nil && err != sql.ErrNoRows {
-			return err
-		}
-		if raw != "" && raw != "null" {
-			var q model.Quote
-			if err := json.Unmarshal([]byte(raw), &q); err != nil {
-				return err
-			}
-			s.DecorateQuote(&q, chat)
-			row["reply"] = &q
-		}
-		state, err := s.ReactionState(ctx, chat, id)
-		if err != nil {
-			return err
-		}
-		edit, err := s.EditState(ctx, chat, id)
-		if err != nil {
-			return err
-		}
-		row["edited"] = edit.EditedAt > 0
-		row["edited_at"] = edit.EditedAt
-		row["edit_version"] = edit.Version
-		row["edit_history"] = edit.History
-		row["edit_original_available"] = edit.OriginalAvailable
-		if edit.EditedAt > 0 {
-			row["body"] = edit.Body
-		}
-		if q, ok := row["reply"].(*model.Quote); ok {
-			qchat := q.ChatID
-			if qchat == "" {
-				qchat = chat
-			}
-			ts, _ := row["timestamp"].(int64)
-			q.OriginalEdited = s.LatestEditTime(qchat, q.MessageID) > ts*1000
-		}
-		row["deleted"] = s.IsDeleted(chat, id)
-		row["reactions"] = state.Reactions
-		row["reaction_version"] = state.Version
-	}
-	return nil
-}
-
-// Reconcile an old LID identity once WhatsApp has supplied its phone mapping.
 func (s *Store) ReactionActors(ctx context.Context, chat, id string) ([]string, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT actor_id FROM reactions WHERE chat_id=? AND message_id=?`, chat, id)
 	if err != nil {

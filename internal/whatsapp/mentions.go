@@ -2,7 +2,7 @@ package whatsapp
 
 import (
 	"context"
-	"log"
+
 	"regexp"
 	"strings"
 	"unicode"
@@ -181,18 +181,24 @@ func (s *Service) mentionBodyCached(ctx context.Context, chat, body string, jids
 
 // Display-only decoration keeps original message text and IDs intact in SQLite.
 // field arguments also cover chat-list previews and search result snippets.
-func (s *Service) ResolveMentionRows(ctx context.Context, rows []map[string]any, chatField, bodyField, messageField string) {
+func (s *Service) ResolveMentionRows(ctx context.Context, rows []map[string]any, chatField, bodyField, messageField string) error {
 	if s.store == nil {
-		return
+		return nil
 	}
 	if chatField == "chat_id" {
-		for _, row := range rows {
-			chat, _ := row["chat_id"].(string)
-			id, _ := row["id"].(string)
-			s.normalizeReactionActors(ctx, chat, id)
+		actors, err := s.store.PageReactionActors(ctx, rows)
+		if err != nil {
+			return err
+		}
+		for i, list := range actors {
+			chat, _ := rows[i]["chat_id"].(string)
+			id, _ := rows[i]["id"].(string)
+			if err := s.mergeReactionActors(ctx, chat, id, list); err != nil {
+				return err
+			}
 		}
 		if err := s.store.EnrichMessageRows(ctx, rows); err != nil {
-			log.Printf("[context] load: %v\n", err)
+			return err
 		}
 	}
 	for _, row := range rows {
@@ -226,12 +232,11 @@ func (s *Service) ResolveMentionRows(ctx context.Context, rows []map[string]any,
 		}
 	}
 	if len(ids) == 0 {
-		return
+		return nil
 	}
 	metadata, err := s.store.MessageMentions(ctx, ids)
 	if err != nil {
-		log.Printf("[mentions] read metadata: %v\n", err)
-		return
+		return err
 	}
 	cache := make(map[string]string)
 	for _, row := range rows {
@@ -244,4 +249,5 @@ func (s *Service) ResolveMentionRows(ctx context.Context, rows []map[string]any,
 		jids, known := metadata[id]
 		row[bodyField] = s.mentionBodyCached(ctx, chat, body, jids, known, cache)
 	}
+	return nil
 }

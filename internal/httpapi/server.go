@@ -314,7 +314,9 @@ func (s *Server) chats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.wa.MarkSelfChats(x, "id")
-	s.wa.ResolveMentionRows(r.Context(), x, "id", "last_body", "last_message_id")
+	if err := s.wa.ResolveMentionRows(r.Context(), x, "id", "last_body", "last_message_id"); err != nil {
+		log.Printf("[mentions] read metadata: %v", err)
+	}
 	jsonOut(w, 200, x)
 }
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) {

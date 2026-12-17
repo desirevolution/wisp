@@ -35,7 +35,9 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	if rows, ok := out["messages"].([]map[string]any); ok {
 		s.wa.MarkSelfChats(rows, "chat_id")
 		s.wa.ResolveMediaDimensions(r.Context(), rows)
-		s.wa.ResolveMentionRows(r.Context(), rows, "chat_id", "body", "id")
+		if !s.resolvePage(w, r, rows) {
+			return
+		}
 	}
 	jsonOut(w, 200, out)
 }
@@ -49,7 +51,9 @@ func (s *Server) messageContext(w http.ResponseWriter, r *http.Request, chat, me
 		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not load message context"})
 		return
 	}
-	s.enrichTimeline(r, rows)
+	if !s.enrichTimeline(w, r, rows) {
+		return
+	}
 	jsonOut(w, http.StatusOK, rows)
 }
 
@@ -168,11 +172,13 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request, id string) {
 			return
 		}
 	}
-	s.enrichTimeline(r, msgs)
+	if !s.enrichTimeline(w, r, msgs) {
+		return
+	}
 	jsonOut(w, 200, msgs)
 }
 
-func (s *Server) enrichTimeline(r *http.Request, rows []map[string]any) {
+func (s *Server) enrichTimeline(w http.ResponseWriter, r *http.Request, rows []map[string]any) bool {
 	for _, msg := range rows {
 		if hm, ok := msg["has_media"].(int64); ok && hm != 0 {
 			messageID, _ := msg["id"].(string)
@@ -184,8 +190,19 @@ func (s *Server) enrichTimeline(r *http.Request, rows []map[string]any) {
 		}
 	}
 	s.wa.ResolveMediaDimensions(r.Context(), rows)
-	s.wa.ResolveMentionRows(r.Context(), rows, "chat_id", "body", "id")
+	if !s.resolvePage(w, r, rows) {
+		return false
+	}
 	s.wa.ResolveLocationRows(r.Context(), rows)
+	return true
+}
+func (s *Server) resolvePage(w http.ResponseWriter, r *http.Request, rows []map[string]any) bool {
+	if err := s.wa.ResolveMentionRows(r.Context(), rows, "chat_id", "body", "id"); err != nil {
+		log.Printf("[context] load: %v", err)
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not load message context"})
+		return false
+	}
+	return true
 }
 
 func historyFailure(w http.ResponseWriter, err error) {
