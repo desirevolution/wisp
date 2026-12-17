@@ -305,6 +305,7 @@ func (s *Server) chats(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 500, map[string]string{"error": e.Error()})
 		return
 	}
+	s.wa.MarkSelfChats(x, "id")
 	s.wa.ResolveMentionRows(r.Context(), x, "id", "last_body", "last_message_id")
 	jsonOut(w, 200, x)
 }

@@ -1,3 +1,4 @@
+import { matchesSelfChat } from '../lib/utils.js';
 import { isDesktop } from '../lib/layout.js';
 import { ViewRequest } from '../lib/view-request.ts';
 import { LitElement, html } from 'lit';
@@ -30,7 +31,7 @@ export class WispChatPicker extends LitElement {
  close(){if(!this.busy)this.emit('chat-picker-close')}
  get filtered(){
   const query=this.query.trim().toLocaleLowerCase();
-  return this.options.filter(o=>!query||`${o.name||''} ${o.id}`.toLocaleLowerCase().includes(query)).map(o=>({...o,...this.chatStates.get(o.id)}));
+  return this.options.filter(o=>!query||matchesSelfChat(o,query)||`${o.name||''} ${o.id}`.toLocaleLowerCase().includes(query)).map(o=>({...o,...this.chatStates.get(o.id)}));
  }
  async choose(option){
   if(this.busy||this.blocked||!this.opened)return;
@@ -63,7 +64,7 @@ export class WispChatPicker extends LitElement {
    <div class="chat-picker-results" aria-busy=${this.loading?'true':'false'}>
     ${this.error?html`<div class="picker-error" role="alert"><p>${this.error}</p><button type="button" ?disabled=${this.blocked||this.busy} @click=${this.load}>Try again</button></div>`:null}
     ${this.loading&&!this.options.length?html`<p class="empty small" role="status">Loading chats and contacts…</p>`:html`
-     <div class="chat-options">${options.map(o=>html`<button type="button" class="chat-option" ?disabled=${this.busy||this.blocked} @click=${()=>this.choose(o)}><b>${o.name||o.id.split('@')[0]}</b><small>${o.closed?'Closed chat':o.contact?'WhatsApp contact':o.type==='group'?'Group':'Chat'}${chatMuted(o)?' · Muted':''}</small></button>`)}</div>
+     <div class="chat-options">${options.map(o=>html`<button type="button" class="chat-option" ?disabled=${this.busy||this.blocked} @click=${()=>this.choose(o)}><b>${o.is_self?'You (Message yourself)':o.name||o.id.split('@')[0]}</b><small>${o.closed?'Closed chat':o.contact?'WhatsApp contact':o.type==='group'?'Group':'Chat'}${chatMuted(o)?' · Muted':''}</small></button>`)}</div>
      ${!options.length&&!this.error?html`<p class="empty small">No matching chats or WhatsApp contacts.</p>`:null}`}
     ${this.busy?html`<p class="empty small" role="status">Opening chat…</p>`:null}
    </div>

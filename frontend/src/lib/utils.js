@@ -49,7 +49,17 @@ export const mediaLabel = type => ({
 
 export const rawId = value => /@(lid|c\.us|g\.us)$/.test(String(value || ''));
 
-export const displayName = (name, id, type) => {
+export function matchesSelfChat(chat, query) {
+  if (!chat.is_self) return false;
+  const q = query.trim().toLowerCase();
+  if ('you (message yourself)'.includes(q) || chat.name?.toLowerCase().includes(q)) return true;
+  const digits = q.replace(/[+().\s-]/g, '');
+  const phone = chat.self_phone || chat.id.split('@')[0];
+  return /^\d+$/.test(digits) && phone.includes(digits);
+}
+
+export const displayName = (name, id, type, isSelf = false) => {
+  if (isSelf) return 'You';
   if (name && !rawId(name)) return name;
   if (type === 'group') return 'Loading group…';
   const digits = String(id || '').split('@')[0].replace(/\D/g, '');

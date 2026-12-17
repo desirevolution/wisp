@@ -32,7 +32,40 @@ func (s *Service) publishLiveMessage(m model.Message) {
 	}
 }
 
+// Compare account identifiers directly, without a LID database lookup per row.
+// A display name, phone-like group ID or outgoing message is not proof of identity.
+// The value supplies a searchable number only when the ID is an opaque LID.
+func (s *Service) selfChats() map[string]string {
+	if s.client == nil || s.client.Store == nil {
+		return nil
+	}
+	own := s.client.Store.GetJID().ToNonAD()
+	ids := make(map[string]string, 2)
+	if !own.IsEmpty() {
+		ids[own.String()] = ""
+	}
+	if lid := s.client.Store.GetLID().ToNonAD(); !lid.IsEmpty() {
+		ids[lid.String()] = own.User
+	}
+	return ids
+}
+
+func (s *Service) MarkSelfChats(rows []map[string]any, key string) {
+	self := s.selfChats()
+	for _, row := range rows {
+		id, _ := row[key].(string)
+		if phone, ok := self[id]; ok {
+			row["is_self"] = true
+			if phone != "" && key == "id" {
+				row["self_phone"] = phone
+			}
+		}
+	}
+}
+
 type ChatOption struct {
+	IsSelf    bool   `json:"is_self,omitempty"`
+	SelfPhone string `json:"self_phone,omitempty"`
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Type      string `json:"type"`
@@ -79,8 +112,10 @@ func (s *Service) ChatOptions(ctx context.Context, query string) ([]ChatOption, 
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
 	out := []ChatOption{}
+	self := s.selfChats()
 	for _, o := range options {
-		if q == "" || strings.Contains(strings.ToLower(o.Name), q) || strings.Contains(strings.ToLower(o.ID), q) {
+		o.SelfPhone, o.IsSelf = self[o.ID]
+		if q == "" || (o.IsSelf && (strings.Contains("you (message yourself)", q) || strings.Contains(o.SelfPhone, q))) || strings.Contains(strings.ToLower(o.Name), q) || strings.Contains(strings.ToLower(o.ID), q) {
 			out = append(out, o)
 		}
 	}

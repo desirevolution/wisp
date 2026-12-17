@@ -83,3 +83,31 @@ func TestMutedLiveMessageRetainsInternalEventWithoutReopening(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestSelfChatLabels(t *testing.T) {
+	s := mentionService(t)
+	own := types.NewJID("49123", types.DefaultUserServer)
+	lid := types.NewJID("9988", types.HiddenUserServer)
+	rows := []map[string]any{{"id": own.String(), "name": "Original"}, {"id": lid.String()}, {"id": "49123@g.us"}, {"id": "49124@s.whatsapp.net", "name": "You"}}
+	s.MarkSelfChats(rows, "id")
+	if rows[0]["is_self"] != nil {
+		t.Fatal("unlinked account marked")
+	}
+	device := own
+	device.Device = 2
+	s.client = &whatsmeow.Client{Store: &wastore.Device{ID: &device, LID: lid}}
+	s.MarkSelfChats(rows, "id")
+	if rows[0]["is_self"] != true || rows[0]["name"] != "Original" || rows[1]["is_self"] != true || rows[1]["self_phone"] != "49123" || rows[2]["is_self"] != nil || rows[3]["is_self"] != nil {
+		t.Fatal(rows)
+	}
+	if err := s.store.OpenChat(own.String(), "Original", "private"); err != nil {
+		t.Fatal(err)
+	}
+	opts, err := s.ChatOptions(context.Background(), "you")
+	if err != nil || len(opts) != 1 || !opts[0].IsSelf || opts[0].Name != "Original" {
+		t.Fatal(opts, err)
+	}
+	if s.store.ChatName(own.String()) != "Original" {
+		t.Fatal("stored name changed")
+	}
+}

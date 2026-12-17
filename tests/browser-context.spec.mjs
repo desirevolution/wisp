@@ -62,6 +62,38 @@ async function pageFor(options,{previous=false}={}){
 try{
  browser=await chromium.launch({headless:true,...(process.env.WISP_CHROME?{executablePath:process.env.WISP_CHROME}:{})});
  if(!process.env.WISP_SWITCH_ONLY){
+ for (const width of [393,1366]) {
+   const p = await browser.newPage({viewport:{width,height:873},isMobile:width===393,hasTouch:width===393,serviceWorkers:'block'});
+   p.setDefaultTimeout(4000);
+   await p.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}}});
+   const self={id:'9988@lid',type:'private',name:'Alex',is_self:true,self_phone:'49123'};
+   const rows=[self,{id:'123@s.whatsapp.net',type:'private',name:'You'}];
+   await p.route('**/api/chats',r=>r.fulfill({json:rows}));
+   await p.route('**/api/chat-options?*',r=>r.fulfill({json:rows}));
+   await p.route('**/api/search?*',r=>r.fulfill({json:{chats: r.request().url().includes('Alex')?[self]:[],messages:[]}}));
+   await p.route('**/api/chats/*/messages*',r=>r.fulfill({json:[]}));
+   await p.goto(base);
+   const item = p.locator('[data-id="9988@lid"]');
+   assert.equal(await item.locator('.chat-name-text').innerText(),'You');
+   assert.equal(await p.locator('.chat-avatar svg').count(),1);
+   await p.locator('#newChatBtn').click();
+   for (const q of ['Alex','+49 123','You']) {
+     await p.locator('#chatPicker input').fill(q);
+     await p.locator('.chat-option b').getByText('You (Message yourself)',{exact:true}).waitFor();
+   }
+   await p.locator('.picker-back').click();
+   for (const q of ['Alex','+49 123','You']) {
+     const done=p.waitForResponse(r=>r.url().includes('/api/search?'));
+     await p.locator('#search').fill(q);
+     await done;
+     await item.locator('.chat-name-text').getByText('You',{exact:true}).waitFor();
+     assert.equal(await item.count(),1);
+   }
+   await item.click();
+   await p.locator('#conversationTitle').getByText('You',{exact:true}).waitFor();
+   await p.close();
+ }
+ console.log('Self chat: label, avatar, original name, phone, picker and search passed');
  // CSS pixels. Reduced heights simulate the space left by the software keyboard.
  const mobileCases = [[320,640],[360,800],[393,873],[412,915],[430,932],
    [360,400],[393,450],[412,500],[360,380],[390,340],[701,768],[800,360],[801,768]];

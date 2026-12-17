@@ -28,6 +28,8 @@ export interface ChatState {
   version: number;
 }
 export interface ChatSummary {
+  is_self?: boolean;
+  self_phone?: string;
   id: string;
   name: string | null;
   type: string;

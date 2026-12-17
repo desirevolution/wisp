@@ -223,7 +223,7 @@ function showChatControls(mode){
  const id=route.selectedChatId,c=chatStore.chats.find(c=>c.id===id)||chatStore.knownChats.get(id);
  $('#messages')?.closePanel(false);$('#composer')?.closePicker();
  viewHistory.openOverlay(mode);
- void $('#chatControls').show(mode,{id,name:c?displayName(c.name,id,c.type):id,state:chatStore.chatStates.get(id)||c||{}});
+ void $('#chatControls').show(mode,{id,name:c?displayName(c.name,id,c.type,c.is_self):id,state:chatStore.chatStates.get(id)||c||{}});
 }
 let pickerReturnFocus=null,pickerPreviousPane='left';
 function showChatPicker(){
@@ -569,7 +569,7 @@ function renderShell({refreshMessages=true}={}){
   }
 }
 function renderChatList(){document.title=unreadTabTitle(chatStore);navigation?.renderChatList()}
-function renderConversationHeader(){const title=$('#conversationTitle'),btn=$('#mediaBtn');if(!title)return;const c=chatStore.chats.find(c=>c.id===route.selectedChatId)||chatStore.knownChats.get(route.selectedChatId);const pref=chatStore.chatStates.get(route.selectedChatId)||c;const badge=$('#headerMuted');if(badge){badge.hidden=!chatMuted(pref);badge.title=muteLabel(pref);badge.setAttribute('aria-label',muteLabel(pref))}title.textContent=(c?displayName(c.name,c.id,c.type):'Messages')+(route.imageViewer?' · Image':'');if(btn)btn.hidden=!route.selectedChatId||Boolean(route.imageViewer)}
+function renderConversationHeader(){const title=$('#conversationTitle'),btn=$('#mediaBtn');if(!title)return;const c=chatStore.chats.find(c=>c.id===route.selectedChatId)||chatStore.knownChats.get(route.selectedChatId);const pref=chatStore.chatStates.get(route.selectedChatId)||c;const badge=$('#headerMuted');if(badge){badge.hidden=!chatMuted(pref);badge.title=muteLabel(pref);badge.setAttribute('aria-label',muteLabel(pref))}title.textContent=(c?displayName(c.name,c.id,c.type,c.is_self):'Messages')+(route.imageViewer?' · Image':'');if(btn)btn.hidden=!route.selectedChatId||Boolean(route.imageViewer)}
 async function retryMedia(messageId){
   const el=$('#messages');
   const button=[...el?.querySelectorAll('.retry-media')||[]].find(b=>b.closest('[data-message-id]')?.dataset.messageId===messageId);

@@ -2,6 +2,7 @@ import { html } from 'lit';
 
 // One local outline vocabulary; no runtime icon downloads.
 const paths = {
+  user: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 20a8 7 0 0 1 16 0',
   chevronDown: 'M6 9l6 6 6-6',
   copy: 'M9 9h12v12H9zM5 15H3V3h12v2',
   newChat: 'M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-2 2v-10A8.5 8.5 0 0 1 10.5 3M18 2v8m-4-4h8',

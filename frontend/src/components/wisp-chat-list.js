@@ -3,7 +3,7 @@ import { StoreController } from '../core/store-controller.ts';
 import { icon } from '../lib/icons.js';
 import { chatMuted, muteLabel } from '../core/chat-state.js';
 import { LitElement, html } from 'lit';
-import { chatStamp, dateFmt, displayName, fmt, mediaLabel, rawId } from '../lib/utils.js';
+import { chatStamp, dateFmt, displayName, matchesSelfChat, fmt, mediaLabel, rawId } from '../lib/utils.js';
 
 export class WispChatList extends LitElement {
   storeController = new StoreController(this);
@@ -21,10 +21,10 @@ export class WispChatList extends LitElement {
   _messageClick(chatId,messageId){this.dispatchEvent(new CustomEvent('message-open',{detail:{chatId,messageId},bubbles:true,composed:true}))}
   _chat(c, search=false){
     const pref=(this._source?.chatStates ?? this.chatStates).get(c.id)||c,muted=chatMuted(pref);
-    const name=displayName(c.name,c.id,c.type),count=(this._source?.unread ?? this.unread)?.get(c.id)||0;
+    const name=displayName(c.name,c.id,c.type,c.is_self),count=(this._source?.unread ?? this.unread)?.get(c.id)||0;
     const initials = (name.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}'’-]*/gu) || [])
       .slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
-    const avatar = html`<span class="chat-avatar" aria-hidden="true">${initials || '•'}</span>`;
+    const avatar = html`<span class="chat-avatar" aria-hidden="true">${c.is_self ? icon('user') : initials || '•'}</span>`;
     const key = `chat:${c.id}`;
     const unread = search ? 0 : count;
     const classes = ['chat', search && 'search-chat', this.selected === c.id && 'active',
@@ -51,8 +51,8 @@ export class WispChatList extends LitElement {
   }
   render(){
     if(this.error)return html`<div class="empty small" role="alert">${this.error}</div>`;
-    if(this.filter&&this.searchResults){const r=this.searchResults;return html`${r.chats.length?html`<div class="section-label">CHATS</div>`:''}${r.chats.map(c=>this._chat(c,true))}${r.messages.length?html`<div class="section-label">MESSAGES</div>`:''}${r.messages.map(m=>html`<button class="search-hit ${this.keyboardSelection===`message:${m.id}`?'keyboard-selected':''}" data-key="message:${m.id}" data-chat=${m.chat_id} data-message=${m.id} @click=${()=>this._messageClick(m.chat_id,m.id)}><b>${displayName(m.chat_name,m.chat_id,'')}</b><span>${(m.body||'').slice(0,140)}</span><small>${dateFmt(m.timestamp)} ${fmt(m.timestamp)}</small></button>`)}${!r.chats.length&&!r.messages.length?html`<div class="empty small">No results.</div>`:''}`}
-    const q=this.filter.toLowerCase(),visible=(this._source?.visibleChats ?? this.chats).filter(c=>displayName(c.name,c.id,c.type).toLowerCase().includes(q));
+    if(this.filter&&this.searchResults){const r=this.searchResults;return html`${r.chats.length?html`<div class="section-label">CHATS</div>`:''}${r.chats.map(c=>this._chat(c,true))}${r.messages.length?html`<div class="section-label">MESSAGES</div>`:''}${r.messages.map(m=>html`<button class="search-hit ${this.keyboardSelection===`message:${m.id}`?'keyboard-selected':''}" data-key="message:${m.id}" data-chat=${m.chat_id} data-message=${m.id} @click=${()=>this._messageClick(m.chat_id,m.id)}><b>${displayName(m.chat_name,m.chat_id,'',m.is_self)}</b><span>${(m.body||'').slice(0,140)}</span><small>${dateFmt(m.timestamp)} ${fmt(m.timestamp)}</small></button>`)}${!r.chats.length&&!r.messages.length?html`<div class="empty small">No results.</div>`:''}`}
+    const q=this.filter.toLowerCase(),visible=(this._source?.visibleChats ?? this.chats).filter(c=>matchesSelfChat(c,q)||displayName(c.name,c.id,c.type).toLowerCase().includes(q));
     return visible.length?html`${visible.map(c=>this._chat(c))}`:html`<div class="empty small">No chats yet.</div>`;
   }
 }

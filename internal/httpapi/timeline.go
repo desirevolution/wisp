@@ -29,7 +29,11 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 500, map[string]string{"error": err.Error()})
 		return
 	}
+	if rows, ok := out["chats"].([]map[string]any); ok {
+		s.wa.MarkSelfChats(rows, "id")
+	}
 	if rows, ok := out["messages"].([]map[string]any); ok {
+		s.wa.MarkSelfChats(rows, "chat_id")
 		s.wa.ResolveMediaDimensions(r.Context(), rows)
 		s.wa.ResolveMentionRows(r.Context(), rows, "chat_id", "body", "id")
 	}

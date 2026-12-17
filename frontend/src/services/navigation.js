@@ -1,3 +1,4 @@
+import { matchesSelfChat } from '../lib/utils.js';
 import { isDesktop } from '../lib/layout.js';
 import { ViewRequest } from '../lib/view-request.ts';
 import { apiJson } from '../lib/api.ts';
@@ -107,7 +108,25 @@ export function createNavigation({ app, state, route, appStore, chatStore, selec
       renderChatList();
       return;
     }
-    try{const result=await apiJson(`/api/search?q=${encodeURIComponent(query)}&limit=50`,{signal});if(signal.aborted||state.filter.trim()!==query)return;state.searchResults={chats:result.chats.filter(c=>!chatStore.chatStates.get(c.id)?.closed),messages:result.messages.filter(m=>!chatStore.chatStates.get(m.chat_id)?.closed)};state.searchError='';renderChatList()}catch{if(!signal.aborted){state.searchError='Could not search. Change the search or try again.';renderChatList()}}
+    try {
+      const result = await apiJson(`/api/search?q=${encodeURIComponent(query)}&limit=50`, {signal});
+      if (signal.aborted || state.filter.trim() !== query) return;
+      const chats = result.chats.filter(c => !chatStore.chatStates.get(c.id)?.closed);
+      // The server searches stored names. Keep the local alias searchable too.
+      const self = chatStore.visibleChats.find(c => matchesSelfChat(c, query));
+      if (self && !chats.some(c => c.id === self.id)) chats.unshift(self);
+      state.searchResults = {
+        chats: chats.slice(0, 50),
+        messages: result.messages.filter(m => !chatStore.chatStates.get(m.chat_id)?.closed),
+      };
+      state.searchError = '';
+      renderChatList();
+    } catch {
+      if (!signal.aborted) {
+        state.searchError = 'Could not search. Change the search or try again.';
+        renderChatList();
+      }
+    }
   }
 
   async function openSearchChat(chatId) {
