@@ -345,20 +345,23 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		s.changeChatState(w, r, id)
 		return
 	}
-	if len(parts) == 2 && parts[1] == "edits" && r.Method == http.MethodGet {
+	if len(parts) == 2 && (parts[1] == "edits" || parts[1] == "reactions") && r.Method == http.MethodGet {
 		ids := r.URL.Query()["message_id"]
 		if len(ids) > 200 {
 			jsonOut(w, 400, map[string]string{"error": "too many messages"})
 			return
 		}
-		states := []any{}
-		for _, mid := range ids {
-			state, err := s.wa.EditState(r.Context(), id, mid)
-			if err != nil {
-				jsonOut(w, 500, map[string]string{"error": err.Error()})
-				return
-			}
-			states = append(states, state)
+		var states any
+		var err error
+		if parts[1] == "edits" {
+			states, err = s.wa.EditStates(r.Context(), id, ids)
+		} else {
+			states, err = s.wa.ReactionStates(r.Context(), id, ids)
+		}
+		if err != nil {
+			log.Printf("[reconnect] %s: %v", parts[1], err)
+			jsonOut(w, 500, map[string]string{"error": "Could not load message states"})
+			return
 		}
 		jsonOut(w, 200, states)
 		return
@@ -370,24 +373,6 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		jsonOut(w, 200, rows)
-		return
-	}
-	if len(parts) == 2 && parts[1] == "reactions" && r.Method == http.MethodGet {
-		ids := r.URL.Query()["message_id"]
-		if len(ids) > 200 {
-			jsonOut(w, 400, map[string]string{"error": "too many messages"})
-			return
-		}
-		states := []any{}
-		for _, mid := range ids {
-			state, err := s.wa.ReactionState(r.Context(), id, mid)
-			if err != nil {
-				jsonOut(w, 500, map[string]string{"error": err.Error()})
-				return
-			}
-			states = append(states, state)
-		}
-		jsonOut(w, 200, states)
 		return
 	}
 	if len(parts) == 4 && parts[1] == "messages" && parts[3] == "reactions" {

@@ -47,11 +47,14 @@ func (keys pageKeys) query(ctx context.Context, db pageReader, query string, sca
 
 // Close the cursor before callers merge aliases on the single SQLite connection.
 func (s *Store) PageReactionActors(ctx context.Context, rows []map[string]any) (map[int][]string, error) {
+	return s.pageActors(ctx, messageKeys(rows))
+}
+func (s *Store) pageActors(ctx context.Context, keys pageKeys) (map[int][]string, error) {
 	actors := make(map[int][]string)
-	if len(rows) == 0 {
+	if len(keys) == 0 {
 		return actors, nil
 	}
-	err := messageKeys(rows).query(ctx, s.DB, `SELECT pos,actor_id FROM page CROSS JOIN reactions
+	err := keys.query(ctx, s.DB, `SELECT pos,actor_id FROM page CROSS JOIN reactions
  WHERE chat_id=chat AND message_id=page.id`, func(rs *sql.Rows) error {
 		var i int
 		var actor string
@@ -95,7 +98,6 @@ func (s *Store) EnrichMessageRows(ctx context.Context, rows []map[string]any) er
 		}
 		e := edits[i]
 		if e.EditedAt > 0 {
-			e.History = e.History[:len(e.History)-1]
 			row["body"] = e.Body
 		}
 		row["edited"] = e.EditedAt > 0
@@ -193,9 +195,9 @@ func (keys pageKeys) loadReactions(ctx context.Context, tx *sql.Tx, reactions []
 	})
 }
 
-func (keys pageKeys) loadEdits(ctx context.Context, tx *sql.Tx, edits []model.EditState) error {
+func (keys pageKeys) loadEdits(ctx context.Context, tx pageReader, edits []model.EditState) error {
 	// Originals precede revisions. The final revision is the visible body.
-	return keys.query(ctx, tx, `SELECT pos,1 AS original,body,type,timestamp_ms,mentions,'' AS digest
+	err := keys.query(ctx, tx, `SELECT pos,1 AS original,body,type,timestamp_ms,mentions,'' AS digest
  FROM page CROSS JOIN message_edit_originals WHERE chat_id=chat AND message_id=page.id
  UNION ALL SELECT pos,0,body,type,timestamp_ms,mentions,digest
  FROM page CROSS JOIN message_edits WHERE chat_id=chat AND message_id=page.id
@@ -216,9 +218,86 @@ func (keys pageKeys) loadEdits(ctx context.Context, tx *sql.Tx, edits []model.Ed
 		if v.Original {
 			e.OriginalAvailable = true
 		} else {
+			e.MentionJIDs = v.MentionJIDs
 			e.Body = v.Body
 			e.EditedAt = v.TimestampMS
 		}
 		return nil
 	})
+
+	if err != nil {
+		return err
+	}
+	for i := range edits {
+		e := &edits[i]
+		if e.EditedAt > 0 {
+			e.History = e.History[:len(e.History)-1]
+		}
+	}
+	return nil
+}
+
+func chatKeys(chat string, ids []string) pageKeys {
+	keys := make(pageKeys, len(ids))
+	for i, id := range ids {
+		keys[i] = [2]string{chat, id}
+	}
+	return keys
+}
+
+func (s *Store) EditStates(ctx context.Context, chat string, ids []string) ([]model.EditState, error) {
+	states := make([]model.EditState, len(ids))
+	if len(ids) == 0 {
+		return states, nil
+	}
+	for i, id := range ids {
+		states[i] = model.EditState{ChatID: chat, MessageID: id, History: []model.MessageVersion{}}
+	}
+	if err := chatKeys(chat, ids).loadEdits(ctx, s.DB, states); err != nil {
+		return nil, err
+	}
+	return states, nil
+}
+
+func (s *Store) ChatReactionActors(ctx context.Context, chat string, ids []string) (map[int][]string, error) {
+	return s.pageActors(ctx, chatKeys(chat, ids))
+}
+
+func (s *Store) ReactionStates(ctx context.Context, chat string, ids []string) ([]model.ReactionState, error) {
+	states := make([]model.ReactionState, len(ids))
+	if len(ids) == 0 {
+		return states, nil
+	}
+	keys := chatKeys(chat, ids)
+	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	reactions := make([][]model.Reaction, len(ids))
+	for i, id := range ids {
+		states[i] = model.ReactionState{ChatID: chat, MessageID: id}
+		reactions[i] = []model.Reaction{}
+	}
+	// A removed reaction still has a version, even when no emoji is visible.
+	err = keys.query(ctx, tx, `SELECT pos,version FROM page CROSS JOIN reaction_versions
+ WHERE chat_id=chat AND message_id=page.id`, func(rs *sql.Rows) error {
+		var i int
+		var version int64
+		if err := rs.Scan(&i, &version); err != nil {
+			return err
+		}
+		states[i].Version = version
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := keys.loadReactions(ctx, tx, reactions); err != nil {
+		return nil, err
+	}
+	for i := range states {
+		states[i].Reactions = reactions[i]
+	}
+	return states, tx.Commit()
 }

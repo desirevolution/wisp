@@ -13,7 +13,7 @@ import (
 	"wisp/internal/whatsapp"
 )
 
-func newTestHandler(t *testing.T) (*store.Store, http.Handler) {
+func newTestHandler(t testing.TB) (*store.Store, http.Handler) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

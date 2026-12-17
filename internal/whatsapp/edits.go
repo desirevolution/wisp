@@ -6,8 +6,8 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
-	buspkg "wisp/internal/events"
 	"log"
+	buspkg "wisp/internal/events"
 	"wisp/internal/model"
 )
 
@@ -108,4 +108,17 @@ func (s *Service) publishEdit(ctx context.Context, chat, id string) {
 	if state.EditedAt > 0 {
 		s.bus.Publish(buspkg.Event{Type: "edit", Data: state})
 	}
+}
+
+func (s *Service) EditStates(ctx context.Context, chat string, ids []string) ([]model.EditState, error) {
+	states, err := s.store.EditStates(ctx, chat, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range states {
+		state := &states[i]
+		state.Body = s.mentionBody(ctx, chat, state.Body, state.MentionJIDs, true)
+		s.decorateEditHistory(ctx, chat, state.History)
+	}
+	return states, nil
 }

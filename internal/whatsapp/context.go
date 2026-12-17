@@ -308,3 +308,23 @@ func (s *Service) SendReaction(ctx context.Context, chat, id, emoji string) (*mo
 	s.publishReactions(ctx, chat, id)
 	return s.ReactionState(ctx, chat, id)
 }
+
+func (s *Service) ReactionStates(ctx context.Context, chat string, ids []string) ([]model.ReactionState, error) {
+	actors, err := s.store.ChatReactionActors(ctx, chat, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i, list := range actors {
+		if err := s.mergeReactionActors(ctx, chat, ids[i], list); err != nil {
+			return nil, err
+		}
+	}
+	states, err := s.store.ReactionStates(ctx, chat, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range states {
+		s.decorateReactions(ctx, states[i].Reactions)
+	}
+	return states, nil
+}
