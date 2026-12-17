@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {collectRange,createSync,createReadReconciler} from '../frontend/src/services/sync.ts';
+import {collectRange,createSync,createReadReconciler,createChatRefresh} from '../frontend/src/services/sync.ts';
 import {ApiError} from '../frontend/src/lib/api.ts';
 import {MessageStore} from '../frontend/src/core/message-store.ts';
 const row=n=>({id:String(n).padStart(3,'0'),chat_id:'a',timestamp:42});
@@ -88,4 +88,35 @@ test('resume supersedes delayed retry, auth and shutdown never retry',async t=>{
   assert.equal(calls,mode==='resume'?2:1);
   assert.equal(state.canRead(),mode==='resume');
  }
+});
+
+test('chat refresh coalesces bursts and serializes changes during an active request',async()=>{
+ const sources=[],finish=[];
+ const refresh=createChatRefresh(sync=>new Promise(resolve=>{sources.push(sync);finish.push(resolve)}));
+ const tick=()=>new Promise(resolve=>setImmediate(resolve));
+ const first=refresh();
+ assert.equal(refresh(),first);
+ await tick();
+ const second=refresh();
+ assert.notEqual(second,first);
+ assert.equal(refresh(true),second);
+ await tick();
+ assert.deepEqual(sources,[false]);
+ finish[0]();await first;await tick();
+ assert.deepEqual(sources,[false,true]);
+ const third=refresh();
+ assert.equal(refresh(),third);
+ finish[1]();await second;await tick();
+ assert.deepEqual(sources,[false,true,false]);
+ finish[2]();await third;
+});
+
+test('a failed chat refresh does not cancel queued or future requests',async()=>{
+ let calls=0;
+ const refresh=createChatRefresh(async()=>{if(++calls===1)throw Error('offline')});
+ const failed=assert.rejects(refresh(),/offline/);
+ await Promise.resolve();
+ await Promise.all([failed,refresh()]);
+ await refresh();
+ assert.equal(calls,3);
 });

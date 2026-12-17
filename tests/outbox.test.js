@@ -40,3 +40,21 @@ test('a late echo replaces the acknowledged row even with a different server ID'
  }
  assert.equal(outbox.list('a').length,0);
 });
+
+test('unrelated outbox entries preserve the original timeline and its order',async()=>{
+ const outbox=createOutbox({newId:()=> 'pending',transport:async()=>{throw Error('offline')}});
+ const rows=Object.freeze([{id:'first',timestamp:1,chat_id:'a'}]);
+ const job=outbox.enqueue({chatId:'b',text:'hello'});
+ assert.strictEqual(outbox.merge('a',rows),rows);
+ await job.done;
+ assert.strictEqual(outbox.merge('a',rows),rows);
+ assert.equal(outbox.merge('b',[])[0].outbox.status,'failed');
+});
+
+test('confirmed text entries are removed without copying the server timeline',async()=>{
+ const outbox=createOutbox({newId:()=> 'sent',transport:async()=>({id:'sent'})});
+ await outbox.enqueue({chatId:'a',text:'hello'}).done;
+ const rows=Object.freeze([{id:'sent',chat_id:'a',from_me:1,timestamp:1}]);
+ assert.strictEqual(outbox.merge('a',rows),rows);
+ assert.equal(outbox.list('a').length,0);
+});

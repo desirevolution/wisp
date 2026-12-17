@@ -33,6 +33,27 @@ export async function collectRange(
   return { rows: [...rows.values()].sort(compareMessages), rebuild: false };
 }
 
+// Coalesce calls until the request starts. A change during the request
+// needs a fresh snapshot, so all later callers share one queued pass.
+export function createChatRefresh(run: (fromSync: boolean) => Promise<void>) {
+  let tail = Promise.resolve();
+  let queued: Promise<void> | undefined;
+  let syncRequested = false;
+  return function refresh(fromSync = false) {
+    syncRequested ||= fromSync;
+    if (queued) return queued;
+    queued = tail.then(() => {
+      const sync = syncRequested;
+      syncRequested = false;
+      queued = undefined;
+      return run(sync);
+    });
+    // Report failures to the original callers without poisoning the next pass.
+    tail = queued.catch(() => {});
+    return queued;
+  };
+}
+
 function transient(e: unknown) {
   return (
     e instanceof ApiError &&

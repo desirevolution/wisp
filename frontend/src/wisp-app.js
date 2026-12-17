@@ -7,7 +7,7 @@ import {createReadTracker,unreadCount,closeReadNotifications,unreadTabTitle} fro
 import './components/wisp-chat-picker.js';
 import './components/wisp-chat-controls.js';
 import './components/wisp-chat-search.js';
-import {collectRange,createReadReconciler} from './services/sync.ts';
+import {collectRange,createChatRefresh,createReadReconciler} from './services/sync.ts';
 import {sessionOutbox,bindOutbox,allowSending,stopSending} from './services/outbox.js';
 import { sessionDrafts,bindDrafts } from './core/drafts.js';
 import { chatMuted, muteLabel } from './core/chat-state.js';
@@ -175,15 +175,18 @@ async function saveConfig(patch){
   applyConfig(config);
   syncSettings();
 }
-async function loadChats({render=true}={}){
-  const version=liveVersion;
-  const rows=await apiJson('/api/chats');
-  if(leaving||version!==liveVersion)return;
+const loadChats=createChatRefresh(async fromSync=>{
+  if(leaving)return;
+  clearTimeout(chatListRefreshTimer);chatListRefreshTimer=null;
+  const version=liveVersion,epoch=connectionEpoch;
+  const rows=await apiJson('/api/chats',{retry:!fromSync});
+  if(leaving||epoch!==connectionEpoch)return;
+  if(version!==liveVersion){scheduleChatListRefresh();return}
   chatStore.replace(rows);
   scheduleMuteRefresh();
-  if(render)renderChatList();
+  renderChatList();
   renderConversationHeader();
-}
+});
 let muteRefreshTimer;
 function scheduleMuteRefresh(){
  clearTimeout(muteRefreshTimer);
@@ -762,11 +765,11 @@ const readSync=createReadReconciler(async()=>{
   renderShell();return;
  }
  applyChatStates(status.chat_states ?? []);
- const [config,chats]=await Promise.all([apiJson('/api/config',{retry:false}),apiJson('/api/chats',{retry:false})]);
+ const [config]=await Promise.all([apiJson('/api/config',{retry:false}),loadChats(true)]);
  checkConnection();
- if(version===liveVersion){applyConfig(config);chatStore.replace(chats)}
+ if(version===liveVersion)applyConfig(config);
  else {resume();return}
- scheduleMuteRefresh();renderShell({refreshMessages:false});
+ renderShell({refreshMessages:false});
  if(started){
   messages.invalidateInactive();
   await refreshSelectedMessages();
@@ -816,7 +819,7 @@ const handlers={
     m=timeline.byId.get(m.id)??m;
   }
   if(chatStore.preview(m)){renderChatList();renderConversationHeader()}
-  else loadChats({render:false}).then(()=>{renderChatList();renderConversationHeader()}).catch(()=>{});
+  else loadChats().catch(()=>{});
   if(active){
     if(!duplicate&&route.view==='chat'){
       const token=chatLoadToken;
