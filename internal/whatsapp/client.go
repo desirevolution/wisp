@@ -64,7 +64,7 @@ type Service struct {
 	mediaMu                sync.Mutex
 	mediaFetchMu           sync.Mutex
 	mediaFetchJobs         map[string]*mediaFetchJob
-	mediaRecent            map[string]whatsmeow.DownloadableMessage
+	mediaRecent            map[string]recentMedia
 	mediaRetryPending      map[string]*mediaRetryAttempt
 	mediaIO                mediaTransport
 	mediaRoot              string
@@ -96,7 +96,7 @@ func New(st *store.Store, b *buspkg.Bus, o Options) *Service {
 	if o.InitialMessagesPerChat < 1 {
 		o.InitialMessagesPerChat = defaultInitialMessagesPerChat
 	}
-	return &Service{readWake: make(chan struct{}, 1), readBackoff: make(map[int64]*readSyncBackoff), status: model.Status{State: "starting"}, store: st, bus: b, historyWait: make(map[string][]chan struct{}), groupNames: make(map[string]string), mediaRecent: make(map[string]whatsmeow.DownloadableMessage), mediaRetryPending: make(map[string]*mediaRetryAttempt), mediaRoot: o.MediaDir, maxMediaBytes: int64(o.MaxMediaMB) * 1024 * 1024, initialChatLimit: o.InitialChatLimit, initialMessagesPerChat: o.InitialMessagesPerChat}
+	return &Service{readWake: make(chan struct{}, 1), readBackoff: make(map[int64]*readSyncBackoff), status: model.Status{State: "starting"}, store: st, bus: b, historyWait: make(map[string][]chan struct{}), groupNames: make(map[string]string), mediaRecent: make(map[string]recentMedia), mediaRetryPending: make(map[string]*mediaRetryAttempt), mediaRoot: o.MediaDir, maxMediaBytes: int64(o.MaxMediaMB) * 1024 * 1024, initialChatLimit: o.InitialChatLimit, initialMessagesPerChat: o.InitialMessagesPerChat}
 }
 func (s *Service) Status() model.Status { s.mu.RLock(); defer s.mu.RUnlock(); return s.status }
 func (s *Service) set(p model.Status) {
@@ -630,7 +630,7 @@ func (s *Service) scheduleInitialSyncFinalize() {
 
 func (s *Service) finalizeInitialSync(generation uint64) {
 	s.setSync(true, "checking_history")
-	chats, err := s.store.Chats()
+	chats, err := s.store.RecentChatIDs(s.initialChatLimit)
 	if err != nil {
 		log.Printf("[initial-sync] chat list failed: %v\n", err)
 		s.bus.Publish(buspkg.Event{Type: "connection", Data: s.endSyncStatus()})
@@ -643,12 +643,7 @@ func (s *Service) finalizeInitialSync(generation uint64) {
 	}
 
 	checked, healed := 0, 0
-	// Check the most recent chats without scanning the whole local archive.
-	if len(chats) > s.initialChatLimit {
-		chats = chats[:s.initialChatLimit]
-	}
-	for _, row := range chats {
-		id, _ := row["id"].(string)
+	for _, id := range chats {
 		if id == "" {
 			continue
 		}
@@ -1246,11 +1241,28 @@ func downloadable(m *waE2E.Message) whatsmeow.DownloadableMessage {
 	}
 	return nil
 }
+
+type recentMedia struct {
+	message whatsmeow.DownloadableMessage
+	expiry  *time.Timer
+}
+
 func (s *Service) rememberMedia(id string, dl whatsmeow.DownloadableMessage) {
 	s.mediaMu.Lock()
-	s.mediaRecent[id] = dl
-	s.mediaMu.Unlock()
-	time.AfterFunc(15*time.Minute, func() { s.mediaMu.Lock(); delete(s.mediaRecent, id); s.mediaMu.Unlock() })
+	defer s.mediaMu.Unlock()
+	if old := s.mediaRecent[id].expiry; old != nil {
+		old.Stop()
+	}
+	var expiry *time.Timer
+	expiry = time.AfterFunc(15*time.Minute, func() {
+		s.mediaMu.Lock()
+		defer s.mediaMu.Unlock()
+		// Stop does not wait for a callback that was already running.
+		if s.mediaRecent[id].expiry == expiry {
+			delete(s.mediaRecent, id)
+		}
+	})
+	s.mediaRecent[id] = recentMedia{message: dl, expiry: expiry}
 }
 
 // safeExtPattern keeps the peer-supplied filename extension to a plain suffix.
@@ -1428,7 +1440,7 @@ func (s *Service) downloadMediaAttempt(messageID, chatID string, dl whatsmeow.Do
 }
 func (s *Service) mediaDownloadable(messageID string) (whatsmeow.DownloadableMessage, error) {
 	s.mediaMu.Lock()
-	dl := s.mediaRecent[messageID]
+	dl := s.mediaRecent[messageID].message
 	s.mediaMu.Unlock()
 	if dl != nil {
 		return dl, nil

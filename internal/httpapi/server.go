@@ -300,31 +300,11 @@ func (s *Server) chats(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	x, e := s.st.Chats()
+	x, e := s.st.VisibleChats()
 	if e != nil {
 		jsonOut(w, 500, map[string]string{"error": e.Error()})
 		return
 	}
-	prefs, err := s.st.ChatStates()
-	if err != nil {
-		jsonOut(w, 500, map[string]string{"error": "Could not load chat settings"})
-		return
-	}
-	states := map[string]store.ChatState{}
-	for _, p := range prefs {
-		states[p.ChatID] = p
-	}
-	visible := []map[string]any{}
-	for _, row := range x {
-		id, _ := row["id"].(string)
-		p := states[id]
-		if p.Closed {
-			continue
-		}
-		row["mute_until"] = p.MuteUntil
-		visible = append(visible, row)
-	}
-	x = visible
 	s.wa.ResolveMentionRows(r.Context(), x, "id", "last_body", "last_message_id")
 	jsonOut(w, 200, x)
 }
@@ -607,9 +587,11 @@ func (s *Server) sse(w http.ResponseWriter, r *http.Request) {
 		_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
 		defer controller.SetWriteDeadline(time.Time{})
 		if kind == "" {
-			fmt.Fprint(w, ": ping\n\n")
-		} else {
-			writeEvent(w, kind, data)
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				return err
+			}
+		} else if err := writeEvent(w, kind, data); err != nil {
+			return err
 		}
 		return controller.Flush()
 	}
@@ -636,9 +618,13 @@ func (s *Server) sse(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
-func writeEvent(w http.ResponseWriter, t string, d any) {
-	b, _ := json.Marshal(d)
-	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", t, b)
+func writeEvent(w http.ResponseWriter, t string, d any) error {
+	b, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", t, b)
+	return err
 }
 func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/") {

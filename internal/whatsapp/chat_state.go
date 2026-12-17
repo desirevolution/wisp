@@ -42,28 +42,13 @@ type ChatOption struct {
 }
 
 func (s *Service) ChatOptions(ctx context.Context, query string) ([]ChatOption, error) {
-	rows, err := s.store.Chats()
+	rows, err := s.store.ChatDirectory()
 	if err != nil {
 		return nil, err
 	}
-	states, err := s.store.ChatStates()
-	if err != nil {
-		return nil, err
-	}
-	prefs := map[string]ChatOption{}
-	for _, p := range states {
-		prefs[p.ChatID] = ChatOption{Closed: p.Closed, MuteUntil: p.MuteUntil}
-	}
-	options := map[string]ChatOption{}
+	options := make(map[string]ChatOption, len(rows))
 	for _, row := range rows {
-		id, _ := row["id"].(string)
-		name, _ := row["name"].(string)
-		kind, _ := row["type"].(string)
-		p := prefs[id]
-		p.ID = id
-		p.Name = name
-		p.Type = kind
-		options[id] = p
+		options[row.ID] = ChatOption{ID: row.ID, Name: row.Name, Type: row.Type, Closed: row.Closed, MuteUntil: row.MuteUntil}
 	}
 	if s.client != nil && s.client.Store != nil && s.client.Store.Contacts != nil {
 		contacts, e := s.client.Store.Contacts.GetAllContacts(ctx)

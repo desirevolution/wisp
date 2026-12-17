@@ -18,9 +18,9 @@ import (
 const SchemaVersion = 150
 
 type Store struct {
-	DB         *sql.DB
-	overrideMu sync.RWMutex
-	overrides  map[string]string
+	DB             *sql.DB
+	overrideMu     sync.RWMutex
+	overrides      map[string]string
 	healthMu       sync.Mutex
 	healthAt       time.Time
 	healthErr      error
@@ -197,7 +197,7 @@ func (s *Store) AddAlias(alias, canonical, kind string) error {
 	if alias == "" || canonical == "" {
 		return nil
 	}
-	_, e := s.DB.Exec(`INSERT INTO chat_aliases(alias,chat_id,kind) VALUES(?,?,?) ON CONFLICT(alias) DO UPDATE SET chat_id=excluded.chat_id,kind=excluded.kind`, alias, canonical, kind)
+	_, e := s.DB.Exec(`INSERT INTO chat_aliases(alias,chat_id,kind) VALUES(?,?,?) ON CONFLICT(alias) DO UPDATE SET chat_id=excluded.chat_id,kind=excluded.kind WHERE chat_aliases.chat_id IS NOT excluded.chat_id OR chat_aliases.kind IS NOT excluded.kind`, alias, canonical, kind)
 	return e
 }
 func (s *Store) ResolveChat(id string) string {
@@ -276,24 +276,6 @@ func (s *Store) HistoryExhausted(chat string) bool {
 	return v != 0
 }
 
-func (s *Store) Chats() ([]map[string]any, error) {
-	r, e := s.DB.Query(`SELECT c.id,c.name,c.type,c.last_message_at,m.body,m.type,m.from_me,m.sender_name,m.id FROM chats c LEFT JOIN messages m ON m.id=(SELECT id FROM messages WHERE chat_id=c.id ORDER BY timestamp DESC,id DESC LIMIT 1) ORDER BY c.last_message_at DESC`)
-	if e != nil {
-		return nil, e
-	}
-	defer r.Close()
-	var out []map[string]any
-	for r.Next() {
-		var id, typ string
-		var name, body, mt, sn, mid sql.NullString
-		var ts, fm sql.NullInt64
-		if e = r.Scan(&id, &name, &typ, &ts, &body, &mt, &fm, &sn, &mid); e != nil {
-			return nil, e
-		}
-		out = append(out, map[string]any{"id": id, "name": nullable(name), "type": typ, "last_message_at": nullableInt(ts), "last_body": nullable(body), "last_type": nullable(mt), "last_from_me": nullableInt(fm), "last_sender_name": nullable(sn), "last_message_id": nullable(mid)})
-	}
-	return out, r.Err()
-}
 func nullable(v sql.NullString) any {
 	if v.Valid {
 		return v.String
@@ -677,8 +659,7 @@ func (s *Store) ConfigBool(key string, fallback bool) bool {
 	return v
 }
 func (s *Store) SetConfigBool(key string, value bool) error {
-	_, err := s.DB.Exec(`INSERT INTO app_config(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`, key, strconv.FormatBool(value), time.Now().Unix())
-	return err
+	return s.SetConfigString(key, strconv.FormatBool(value))
 }
 
 func (s *Store) ConfigString(key, fallback string) string {
@@ -705,7 +686,7 @@ func (s *Store) ConfigOverride(key string) (string, bool) {
 func (s *Store) ConfigManaged(key string) bool { _, ok := s.ConfigOverride(key); return ok }
 
 func (s *Store) SetConfigString(key, value string) error {
-	_, err := s.DB.Exec(`INSERT INTO app_config(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`, key, value, time.Now().Unix())
+	_, err := s.DB.Exec(`INSERT INTO app_config(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE app_config.value IS NOT excluded.value`, key, value, time.Now().Unix())
 	return err
 }
 

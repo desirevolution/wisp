@@ -119,7 +119,7 @@ func TestIncomingReactionOnlyPublishesReactionEvent(t *testing.T) {
 	s, _ := sendingService(t)
 	id, ch := s.bus.Subscribe()
 	defer s.bus.Unsubscribe(id)
-	before, _ := s.store.Chats()
+	before, _ := s.store.VisibleChats()
 	event := &events.Message{Info: types.MessageInfo{MessageSource: types.MessageSource{Chat: types.NewJID("g", types.GroupServer), Sender: types.NewJID("12", types.HiddenUserServer), IsGroup: true}, ID: "react", Timestamp: time.Now(), PushName: "Arthur"}, Message: &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Key: &waCommon.MessageKey{ID: proto.String("original")}, Text: proto.String("🦊"), SenderTimestampMS: proto.Int64(100)}}}
 	s.onMessage(event)
 	s.onMessage(event)
@@ -136,7 +136,7 @@ func TestIncomingReactionOnlyPublishesReactionEvent(t *testing.T) {
 		t.Fatal("duplicate/message event", e.Type)
 	default:
 	}
-	after, _ := s.store.Chats()
+	after, _ := s.store.VisibleChats()
 	if len(before) != len(after) || before[0]["last_message_at"] != after[0]["last_message_at"] {
 		t.Fatal("reaction reordered chat")
 	}
