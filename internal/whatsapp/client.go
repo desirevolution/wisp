@@ -3,7 +3,7 @@ package whatsapp
 import (
 	"context"
 	"encoding/base64"
-	"encoding/hex"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,6 +62,9 @@ type Service struct {
 	groupMu                sync.RWMutex
 	groupNames             map[string]string
 	mediaMu                sync.Mutex
+	readCursor             int64 // owned by the read-sync worker
+	mediaSlots             chan struct{}
+	backgroundSlots        chan struct{}
 	mediaFetchMu           sync.Mutex
 	mediaFetchJobs         map[string]*mediaFetchJob
 	mediaRecent            map[string]recentMedia
@@ -96,7 +99,7 @@ func New(st *store.Store, b *buspkg.Bus, o Options) *Service {
 	if o.InitialMessagesPerChat < 1 {
 		o.InitialMessagesPerChat = defaultInitialMessagesPerChat
 	}
-	return &Service{readWake: make(chan struct{}, 1), readBackoff: make(map[int64]*readSyncBackoff), status: model.Status{State: "starting"}, store: st, bus: b, historyWait: make(map[string][]chan struct{}), groupNames: make(map[string]string), mediaRecent: make(map[string]recentMedia), mediaRetryPending: make(map[string]*mediaRetryAttempt), mediaRoot: o.MediaDir, maxMediaBytes: int64(o.MaxMediaMB) * 1024 * 1024, initialChatLimit: o.InitialChatLimit, initialMessagesPerChat: o.InitialMessagesPerChat}
+	return &Service{mediaSlots: make(chan struct{}, 3), backgroundSlots: make(chan struct{}, 2), readWake: make(chan struct{}, 1), readBackoff: make(map[int64]*readSyncBackoff), status: model.Status{State: "starting"}, store: st, bus: b, historyWait: make(map[string][]chan struct{}), groupNames: make(map[string]string), mediaRecent: make(map[string]recentMedia), mediaRetryPending: make(map[string]*mediaRetryAttempt), mediaRoot: o.MediaDir, maxMediaBytes: int64(o.MaxMediaMB) * 1024 * 1024, initialChatLimit: o.InitialChatLimit, initialMessagesPerChat: o.InitialMessagesPerChat}
 }
 func (s *Service) Status() model.Status { s.mu.RLock(); defer s.mu.RUnlock(); return s.status }
 func (s *Service) set(p model.Status) {
@@ -1379,9 +1382,7 @@ func (s *Service) downloadMedia(messageID, chatID string, dl whatsmeow.Downloada
 }
 func (s *Service) downloadMediaAttempt(messageID, chatID string, dl whatsmeow.DownloadableMessage, allowRetry bool) {
 	mimeType, filename := mediaMeta(dl)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	data, err := s.mediaTransport().Download(ctx, dl)
+	path, size, err := s.downloadToCache(messageID, dl, mimeType, filename)
 	if err != nil {
 		log.Printf("[media] download failed message=%s: %v\n", messageID, err)
 		if errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith403) ||
@@ -1401,35 +1402,10 @@ func (s *Service) downloadMediaAttempt(messageID, chatID string, dl whatsmeow.Do
 		s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": messageID, "chatId": chatID, "status": "failed"}})
 		return
 	}
-	if int64(len(data)) > s.maxMediaBytes {
-		err = fmt.Errorf("media exceeds MAX_MEDIA_MB")
-		_ = s.store.MediaFailed(messageID, err)
-		log.Printf("[media] failed message=%s: %v\n", messageID, err)
-		s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": messageID, "chatId": chatID, "status": "failed"}})
-		return
-	}
-	now := time.Now()
-	dir := filepath.Join(s.mediaRoot, fmt.Sprintf("%04d", now.Year()), fmt.Sprintf("%02d", int(now.Month())))
-	if err = os.MkdirAll(dir, 0755); err != nil {
-		_ = s.store.MediaFailed(messageID, err)
-		log.Printf("[media] failed message=%s: %v\n", messageID, err)
-		s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": messageID, "chatId": chatID, "status": "failed"}})
-		return
-	}
-	ext := safeExt(mimeType, filename)
-	// Message IDs and filename extensions are peer-controlled. Hex-encode the ID
-	// so a crafted ID (.. or /) can never escape the media directory.
-	path := filepath.Join(dir, hex.EncodeToString([]byte(messageID))+ext)
-	if err = os.WriteFile(path, data, 0644); err != nil {
-		_ = s.store.MediaFailed(messageID, err)
-		log.Printf("[media] failed message=%s: %v\n", messageID, err)
-		s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": messageID, "chatId": chatID, "status": "failed"}})
-		return
-	}
 	if filename == "" {
 		filename = filepath.Base(path)
 	}
-	row, err := s.store.MediaReady(messageID, mimeType, filename, path, int64(len(data)))
+	row, err := s.store.MediaReady(messageID, mimeType, filename, path, size)
 	if err != nil {
 		log.Printf("[media] database update failed message=%s: %v\n", messageID, err)
 		_ = s.store.MediaFailed(messageID, err)

@@ -41,14 +41,14 @@ type gatedDownload struct {
 	downloads int
 }
 
-func (g *gatedDownload) Download(ctx context.Context, d whatsmeow.DownloadableMessage) ([]byte, error) {
+func (g *gatedDownload) DownloadToFile(ctx context.Context, d whatsmeow.DownloadableMessage, file whatsmeow.File) error {
 	g.downloads++
 	select {
 	case g.started <- struct{}{}:
 	default:
 	}
 	<-g.gate
-	return g.fakeMedia.Download(ctx, d)
+	return g.fakeMedia.DownloadToFile(ctx, d, file)
 }
 
 func TestEnsureMediaSharesConcurrentDownload(t *testing.T) {

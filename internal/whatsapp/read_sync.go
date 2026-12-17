@@ -97,10 +97,14 @@ func (s *Service) flushReadSync(ctx context.Context) {
 		}
 		transport = s.client
 	}
-	jobs, err := s.store.ReadSyncJobs()
+	jobs, err := s.store.ReadSyncBatch(s.readCursor)
 	if err != nil {
 		log.Printf("[read-sync] event=load_failed error=%q", err)
 		return
+	}
+	s.readCursor = 0
+	if len(jobs) == store.ReadSyncBatchSize {
+		s.readCursor = jobs[len(jobs)-1].ID
 	}
 	failedChats := make(map[string]bool)
 	for _, job := range jobs {

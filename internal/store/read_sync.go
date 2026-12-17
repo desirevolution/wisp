@@ -171,7 +171,21 @@ func queueReadSync(tx *sql.Tx, chat string, after, through int64, lastID string)
 }
 
 func (s *Store) ReadSyncJobs() ([]ReadSyncJob, error) {
-	rows, err := s.DB.Query(`SELECT id,chat_id,mode,payload FROM read_sync_jobs ORDER BY id LIMIT 100`)
+	return s.ReadSyncBatch(0)
+}
+
+const ReadSyncBatchSize = 100
+
+// ReadSyncBatch takes one job per chat before taking second jobs. Rotate
+// within each round so even a full batch of blocked chats cannot monopolize it.
+func (s *Store) ReadSyncBatch(after int64) ([]ReadSyncJob, error) {
+	rows, err := s.DB.Query(`WITH ranked AS (
+ SELECT id, row_number() OVER (PARTITION BY chat_id ORDER BY id) AS turn FROM read_sync_jobs
+), batch AS (
+ SELECT id,turn FROM ranked ORDER BY turn,id <= ?,id LIMIT ?
+)
+SELECT j.id,j.chat_id,j.mode,j.payload FROM batch b JOIN read_sync_jobs j ON j.id=b.id
+ORDER BY b.turn,b.id <= ?,b.id`, after, ReadSyncBatchSize, after)
 	if err != nil {
 		return nil, err
 	}

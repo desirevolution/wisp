@@ -77,7 +77,7 @@ func (s *Server) queueVisibleMedia(messageID, kind, status string) {
 			delete(s.mediaQueued, messageID)
 			s.mediaQueueMu.Unlock()
 		}()
-		if err := s.wa.EnsureMedia(messageID); err != nil {
+		if err := s.wa.PrefetchMedia(messageID); err != nil {
 			log.Printf("[media-queue] failed message=%s: %v\n", messageID, err)
 			return
 		}

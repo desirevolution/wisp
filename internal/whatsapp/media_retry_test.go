@@ -19,10 +19,10 @@ type fakeMedia struct {
 	path                      string
 }
 
-func (f *fakeMedia) Download(_ context.Context, d whatsmeow.DownloadableMessage) ([]byte, error) {
+func (f *fakeMedia) DownloadToFile(_ context.Context, d whatsmeow.DownloadableMessage, _ whatsmeow.File) error {
 	f.downloads++
 	f.path = d.GetDirectPath()
-	return nil, f.downloadErr
+	return f.downloadErr
 }
 func (f *fakeMedia) SendMediaRetryReceipt(_ context.Context, i *types.MessageInfo, _ []byte) error {
 	f.requests++

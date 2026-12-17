@@ -285,3 +285,69 @@ func TestExplicitReadRevisitAndRemoteUnread(t *testing.T) {
 	visit(2)
 	visit(2)
 }
+
+func TestReadSyncBacklogDoesNotBlockOtherChat(t *testing.T) {
+	s := mentionService(t)
+	f := &fakeReadTransport{}
+	s.readTransport = f
+	if err := s.SetReadMode(store.ReadModeSelf); err != nil {
+		t.Fatal(err)
+	}
+	enqueue := func(chat string) {
+		if _, err := s.store.SaveLive(model.Message{ID: chat, WhatsAppID: chat, ChatID: chat, SenderID: &chat, Timestamp: 10, Type: "chat"}, "C", "private"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.store.MarkChatReadThrough(chat, 1, chat); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enqueue("123@s.whatsapp.net")
+	if _, err := s.store.DB.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<99)
+ INSERT INTO read_sync_jobs(chat_id,mode,payload) SELECT chat_id,mode,payload FROM read_sync_jobs,n WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	enqueue("456@s.whatsapp.net")
+	s.recordReadSyncFailure(1)
+	s.flushReadSync(context.Background())
+	if len(f.calls) != 1 || f.calls[0].chat.String() != "456@s.whatsapp.net" {
+		t.Fatalf("calls: %v", f.calls)
+	}
+	jobs, err := s.store.ReadSyncJobs()
+	if err != nil || len(jobs) != 100 {
+		t.Fatalf("remaining %d %v", len(jobs), err)
+	}
+	for i, j := range jobs {
+		if j.ID != int64(i+1) {
+			t.Fatal("order changed")
+		}
+	}
+}
+
+func TestReadSyncRotateBlockedBatch(t *testing.T) {
+	s := mentionService(t)
+	f := &fakeReadTransport{}
+	s.readTransport = f
+	if err := s.SetReadMode(store.ReadModeSelf); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 101; i++ {
+		chat := fmt.Sprintf("%d@s.whatsapp.net", i)
+		if _, err := s.store.SaveLive(model.Message{ID: chat, WhatsAppID: chat, ChatID: chat, SenderID: &chat, Timestamp: 10, Type: "chat"}, "C", "private"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.store.MarkChatReadThrough(chat, 1, chat); err != nil {
+			t.Fatal(err)
+		}
+		if i <= 100 {
+			s.recordReadSyncFailure(int64(i))
+		}
+	}
+	s.flushReadSync(context.Background())
+	if len(f.calls) != 0 {
+		t.Fatal("unexpected send")
+	}
+	s.flushReadSync(context.Background())
+	if len(f.calls) != 1 || f.calls[0].chat.String() != "101@s.whatsapp.net" {
+		t.Fatalf("calls: %v", f.calls)
+	}
+}

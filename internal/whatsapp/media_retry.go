@@ -18,7 +18,7 @@ import (
 )
 
 type mediaTransport interface {
-	Download(context.Context, whatsmeow.DownloadableMessage) ([]byte, error)
+	DownloadToFile(context.Context, whatsmeow.DownloadableMessage, whatsmeow.File) error
 	SendMediaRetryReceipt(context.Context, *types.MessageInfo, []byte) error
 }
 type mediaRetryAttempt struct {
