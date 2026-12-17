@@ -174,20 +174,33 @@ func (s *Store) save(m model.Message, chatName, chatType string, live bool) (boo
 	}
 	// Preserve metadata across history snapshots and live redelivery.
 	// Preserve an already-known mention list if a later partial echo omits it.
-	_, e = tx.Exec(`INSERT INTO message_mentions(message_id,jids_json) VALUES(?,?) ON CONFLICT(message_id) DO UPDATE SET jids_json=excluded.jids_json WHERE excluded.jids_json NOT IN ('null','[]') AND excluded.jids_json<>message_mentions.jids_json`, m.ID, string(mentions))
+	mentionResult, e := tx.Exec(`INSERT INTO message_mentions(message_id,jids_json) VALUES(?,?) ON CONFLICT(message_id) DO UPDATE SET jids_json=excluded.jids_json WHERE excluded.jids_json NOT IN ('null','[]') AND excluded.jids_json<>message_mentions.jids_json`, m.ID, string(mentions))
 	if e != nil {
 		return false, e
 	}
-	if n, _ := res.RowsAffected(); (n > 0 || restoredCount > 0) && m.HasMedia != 0 {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	added := n > 0 || restoredCount > 0
+	if added && m.HasMedia != 0 {
 		_, e = tx.Exec(`INSERT OR IGNORE INTO media(id,message_id,chat_id,type,status,created_at,updated_at) VALUES(?,?,?,?,'pending',?,?)`, m.ID, m.ID, m.ChatID, m.Type, now, now)
 		if e != nil {
 			return false, e
 		}
 	}
-	if e := applyStoredEdits(tx, m.ChatID, m.ID); e != nil {
-		return false, e
+	// Replays cannot replace an existing body. Only a changed mention list
+	// can overwrite part of the current edit on a duplicate delivery.
+	mentionsChanged, err := mentionResult.RowsAffected()
+	if err != nil {
+		return false, err
 	}
-	if n, _ := res.RowsAffected(); live && n > 0 && m.FromMe == 0 {
+	if added || mentionsChanged > 0 {
+		if e := applyStoredEdits(tx, m.ChatID, m.ID); e != nil {
+			return false, e
+		}
+	}
+	if live && n > 0 && m.FromMe == 0 {
 		p, err := readChatState(tx, m.ChatID)
 		if err != nil {
 			return false, err
@@ -214,8 +227,7 @@ func (s *Store) save(m model.Message, chatName, chatType string, live bool) (boo
 	if e := tx.Commit(); e != nil {
 		return false, e
 	}
-	n, _ := res.RowsAffected()
-	return n > 0 || restoredCount > 0, nil
+	return added, nil
 }
 func (s *Store) AddAlias(alias, canonical, kind string) error {
 	if alias == "" || canonical == "" {

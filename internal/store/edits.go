@@ -48,10 +48,15 @@ func (s *Store) SaveEdit(e model.MessageEdit) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if err = applyStoredEdits(tx, e.ChatID, e.MessageID); err != nil {
+	n, err := res.RowsAffected()
+	if err != nil {
 		return false, err
 	}
-	n, _ := res.RowsAffected()
+	if n > 0 {
+		if err = applyStoredEdits(tx, e.ChatID, e.MessageID); err != nil {
+			return false, err
+		}
+	}
 	return n > 0, tx.Commit()
 }
 func (s *Store) EditState(ctx context.Context, chat, id string) (*model.EditState, error) {

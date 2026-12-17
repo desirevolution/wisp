@@ -86,3 +86,25 @@ func TestEditBeforeOriginalAndDeletionRemainIndependent(t *testing.T) {
 		t.Fatal("edit history not removed", state, err)
 	}
 }
+
+func TestReplayKeepsEditedMentions(t *testing.T) {
+	s := contextStore(t)
+	m := model.Message{ID: "m", WhatsAppID: "m", ChatID: "g@g.us", Body: "@12", MentionJIDs: []string{"12@lid"}, Type: "chat", Timestamp: 1}
+	if _, err := s.Save(m, "Group", "group"); err != nil {
+		t.Fatal(err)
+	}
+	e := model.MessageEdit{ChatID: m.ChatID, MessageID: m.ID, Body: "@34", MentionJIDs: []string{"34@lid"}, TimestampMS: 2000, Type: "chat", Raw: []byte("@34")}
+	if _, err := s.SaveEdit(e); err != nil {
+		t.Fatal(err)
+	}
+	if added, err := s.Save(m, "Group", "group"); err != nil || added {
+		t.Fatal(added, err)
+	}
+	if added, err := s.SaveEdit(e); err != nil || added {
+		t.Fatal(added, err)
+	}
+	mentions, err := s.MessageMentions(t.Context(), []string{"m"})
+	if err != nil || len(mentions["m"]) != 1 || mentions["m"][0] != "34@lid" {
+		t.Fatal(mentions, err)
+	}
+}

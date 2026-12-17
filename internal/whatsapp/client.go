@@ -903,9 +903,13 @@ func (s *Service) importConversation(conv *waHistorySync.Conversation, onDemand 
 			continue
 		}
 		m := norm.Message
-		if _, err := s.store.Save(m, name, chatType); err == nil {
-			imported++
-			s.publishEdit(context.Background(), m.ChatID, m.ID)
+		if added, err := s.store.Save(m, name, chatType); err == nil {
+			if added {
+				imported++
+				// An edit can arrive before its original or deletion placeholder.
+				s.publishEdit(context.Background(), m.ChatID, m.ID)
+			}
+			// A replay may still carry new reactions or refreshed media keys.
 			s.importReactions(context.Background(), m.ChatID, m.ID, w)
 			if m.HasMedia != 0 {
 				raw, marshalErr := proto.Marshal(norm.Raw)
