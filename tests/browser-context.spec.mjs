@@ -62,6 +62,36 @@ async function pageFor(options,{previous=false}={}){
 try{
  browser=await chromium.launch({headless:true,...(process.env.WISP_CHROME?{executablePath:process.env.WISP_CHROME}:{})});
  if(!process.env.WISP_SWITCH_ONLY){
+ // CSS pixels. Reduced heights simulate the space left by the software keyboard.
+ const mobileCases = [[320,640],[360,800],[393,873],[412,915],[430,932],
+   [360,400],[393,450],[412,500],[360,380],[390,340],[701,768],[800,360],[801,768]];
+ const responsive = await pageFor({viewport:{width:393,height:873},isMobile:true,hasTouch:true});
+ const mobilePage = responsive.page;
+ for (const [width,height] of mobileCases) {
+   await mobilePage.setViewportSize({width,height});
+   assert.equal(await mobilePage.locator('.sidebar').isVisible(),width>800,'sidebar at '+width);
+   await mobilePage.fill('#composerInput','Text line\n'.repeat(7)+':s');
+   for (const selector of ['#emojiComplete','#emojiPicker']) {
+     if (selector==='#emojiPicker') await mobilePage.click('#emojiBtn');
+     const menu=mobilePage.locator(selector);
+     await menu.waitFor({timeout:3000});
+     await mobilePage.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+     const bad=await menu.evaluate(el=>{
+       const checks=[el,document.querySelector('#composerInput'),document.querySelector('#messages'),...document.querySelectorAll('.composer > button')];
+       return checks.filter(node=>{
+         const r=node.getBoundingClientRect();
+         return r.width && (r.left<0 || r.right>innerWidth+1 || r.top<0 || r.bottom>innerHeight+1 ||
+           node.scrollWidth>node.clientWidth+1 || (node.matches('button') && (r.width<44 || r.height<44)));
+       }).map(node=>[node.id||node.className,node.scrollWidth,node.clientWidth,node.getBoundingClientRect().top]);
+     });
+     assert.deepEqual(bad,[],width+'x'+height+' '+selector+' '+bad);
+   }
+   await mobilePage.click('#emojiBtn');
+   await mobilePage.fill('#composerInput','');
+ }
+ assert.deepEqual(responsive.errors,[]);
+ await responsive.context.close();
+ console.log('Responsive composer, emoji picker and autocomplete passed at '+mobileCases.length+' sizes');
  const launch=await browser.newPage({serviceWorkers:'block'});
  await launch.addInitScript(()=>{window.EventSource=class extends EventTarget{close(){}}});
  for(const link of ['/?chat=g%40g.us&message=m1','/?keep=1#chat=g%40g.us&message=m1']){

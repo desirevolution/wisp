@@ -19,9 +19,16 @@ export class WispComposer extends LitElement {
   createRenderRoot() { return this; }
   connectedCallback() {
     super.connectedCallback(); this.addEventListener('keydown',this._pickerKeydown); document.addEventListener('pointerdown', this._outside);
+    // Include replies, attachments and multiline drafts in the popup height budget.
+    if (typeof ResizeObserver !== 'undefined') {
+      this._sizeObserver = new ResizeObserver(([entry]) => {
+        this.style.setProperty('--composer-height', Math.ceil(entry.contentRect.height) + 'px');
+      });
+      this._sizeObserver.observe(this);
+    }
     this._unsubscribe = sessionDrafts.subscribe(chat => { if (chat === this.chatId) this.requestUpdate(); });
   }
-  disconnectedCallback() { this.removeEventListener('keydown',this._pickerKeydown); document.removeEventListener('pointerdown', this._outside); this._unsubscribe?.(); super.disconnectedCallback(); }
+  disconnectedCallback() { this._sizeObserver?.disconnect(); this.removeEventListener('keydown',this._pickerKeydown); document.removeEventListener('pointerdown', this._outside); this._unsubscribe?.(); super.disconnectedCallback(); }
   closePicker() {
     if(!this.pickerOpen)return;
     this.pickerOpen=false;
@@ -66,7 +73,7 @@ export class WispComposer extends LitElement {
     if (e.key === 'Escape' && (this.pickerOpen || this.draft.reply)) {
       e.preventDefault(); e.stopPropagation(); if (this.pickerOpen) this.closePicker(); else this.cancelReply(); return;
     }
-    if (e.key === 'Enter' && !e.shiftKey && window.matchMedia('(min-width: 701px)').matches) { e.preventDefault(); void this.send(); }
+    if (e.key === 'Enter' && !e.shiftKey && window.matchMedia('(min-width: 801px)').matches) { e.preventDefault(); void this.send(); }
   }
   _attachImage(file) {
     if (this.blocked || !this.chatId || this.draft.sending || !file) return;
@@ -113,7 +120,7 @@ export class WispComposer extends LitElement {
     sessionDrafts.update(chat,{text:'',reply:null,image:null,error:''});
     this.closePicker();this._hideCompletion();
     await this.updateComplete;
-    if(this.chatId===chat&&window.matchMedia('(min-width:701px)').matches&&[this.input,this.querySelector('#sendBtn')].includes(document.activeElement))this.focusInput();
+    if(this.chatId===chat&&window.matchMedia('(min-width:801px)').matches&&[this.input,this.querySelector('#sendBtn')].includes(document.activeElement))this.focusInput();
     return done;
   }
 

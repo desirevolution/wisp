@@ -11,7 +11,7 @@ export function createNavigation({ app, state, route, appStore, chatStore, selec
   const searchRequest = new ViewRequest();
   let globalListenersInstalled = false;
   const $ = (selector) => document.querySelector(selector);
-  const desktop = () => window.matchMedia('(min-width: 701px)').matches;
+  const desktop = () => window.matchMedia('(min-width: 801px)').matches;
   const keyboardItems = () => [...document.querySelectorAll('#chatList .chat,#chatList .search-hit')];
 
   function renderChatList() {

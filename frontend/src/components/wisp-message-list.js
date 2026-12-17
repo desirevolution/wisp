@@ -78,7 +78,7 @@ export class WispMessageList extends LitElement {
 
   connectedCallback(){super.connectedCallback();document.addEventListener('pointerdown',this._outside);window.addEventListener('resize',this._resize);this.addEventListener('scroll',this._scroll);document.addEventListener('pointermove',this._pressMove,{passive:true});document.addEventListener('pointerup',this._pressEnd,true);document.addEventListener('pointercancel',this._pressEnd,true);document.addEventListener('touchend',this._touchEndAfterHold,{capture:true,passive:false});document.addEventListener('contextmenu',this._contextAfterHold,true);document.addEventListener('click',this._clickAfterHold,true)}
   disconnectedCallback(){this.cancelPress();this._heldClick=null;this.closePanel(false);document.removeEventListener('pointermove',this._pressMove);document.removeEventListener('pointerup',this._pressEnd,true);document.removeEventListener('pointercancel',this._pressEnd,true);document.removeEventListener('touchend',this._touchEndAfterHold,true);document.removeEventListener('contextmenu',this._contextAfterHold,true);document.removeEventListener('click',this._clickAfterHold,true);document.removeEventListener('pointerdown',this._outside);window.removeEventListener('resize',this._resize);this.removeEventListener('scroll',this._scroll);super.disconnectedCallback()}
-  mobile(){return window.matchMedia('(max-width:700px)').matches}
+  mobile(){return window.matchMedia('(max-width:800px)').matches}
   canCopyImage(m){return ['image','sticker'].includes(m.type)&&m.has_media&&m.media_id&&m.media_status==='ready'}
   canAct(m){return !m.outbox&&!m.deleted&&(this.sendEnabled||Boolean(m.body)||this.canCopyImage(m))}
   holdBlocked(){return this._heldClick&&performance.now()<this._heldClick.until}
