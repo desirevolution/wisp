@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {collectRange,createSync} from '../frontend/src/services/sync.ts';
+import {collectRange,createSync,createReadReconciler} from '../frontend/src/services/sync.ts';
 import {ApiError} from '../frontend/src/lib/api.ts';
 import {MessageStore} from '../frontend/src/core/message-store.ts';
 const row=n=>({id:String(n).padStart(3,'0'),chat_id:'a',timestamp:42});
@@ -35,5 +35,57 @@ test('one follow-up per burst and no nested retries',async()=>{
   const retry=createSync(async()=>{tries++;throw new ApiError(kind,'failure',status)},async()=>{});
   await assert.rejects(retry());
   assert.equal(tries,count);
+ }
+});
+
+test('requests during the second pass share a paced third pass',async()=>{
+ let runs=0;
+ const delays=[];
+ const sync=createSync(async()=>{
+  runs++;
+  await Promise.resolve();
+  if(runs<3){void sync();void sync()}
+ },async ms=>{delays.push(ms)});
+ await sync();
+ assert.equal(runs,3);
+ assert.deepEqual(delays,[250]);
+});
+
+test('failed reconciliation keeps reads blocked until automatic recovery',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ let attempts=0,ready=0,errors=0;
+ const state=createReadReconciler(async()=>{
+  if(++attempts<=3)throw new ApiError('network','offline');
+ },()=>ready++,()=>errors++);
+ const settle=()=>new Promise(resolve=>setImmediate(resolve));
+ const first=assert.rejects(state.reconcile(),/offline/);
+ await settle();
+ t.mock.timers.tick(300);await settle();
+ t.mock.timers.tick(600);await first;
+ assert.equal(errors,1);
+ assert.equal(state.canRead(),false);
+ t.mock.timers.tick(1999);await settle();
+ assert.equal(attempts,3);
+ t.mock.timers.tick(1);await settle();
+ assert.equal(attempts,4);
+ assert.equal(ready,1);
+ assert.equal(state.canRead(),true);
+});
+
+test('resume supersedes delayed retry, auth and shutdown never retry',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ for(const mode of ['resume','auth','stop']){
+  let calls=0;
+  const state=createReadReconciler(async()=>{
+   if(++calls===1)throw new ApiError(mode==='auth'?'auth':'abort','interrupted');
+  },()=>{},()=>{});
+  await assert.rejects(state.reconcile());
+  assert.equal(state.canRead(),false);
+  if(mode==='resume')await state.reconcile();
+  if(mode==='stop')state.stop();
+  t.mock.timers.tick(60000);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls,mode==='resume'?2:1);
+  assert.equal(state.canRead(),mode==='resume');
  }
 });

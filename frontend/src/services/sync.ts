@@ -33,6 +33,15 @@ export async function collectRange(
   return { rows: [...rows.values()].sort(compareMessages), rebuild: false };
 }
 
+function transient(e: unknown) {
+  return (
+    e instanceof ApiError &&
+    (e.kind === 'timeout' ||
+      e.kind === 'network' ||
+      (e.kind === 'http' && [408, 500, 502, 503, 504].includes(e.status)))
+  );
+}
+
 export function createSync(
   run: () => Promise<void>,
   delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
@@ -45,16 +54,7 @@ export function createSync(
         await run();
         return;
       } catch (e) {
-        if (
-          i >= 2 ||
-          !(e instanceof ApiError) ||
-          !(
-            e.kind === 'timeout' ||
-            e.kind === 'network' ||
-            (e.kind === 'http' && [408, 500, 502, 503, 504].includes(e.status))
-          )
-        )
-          throw e;
+        if (i >= 2 || !transient(e)) throw e;
         await delay(300 * (i + 1));
       }
     }
@@ -64,15 +64,78 @@ export function createSync(
       again = true;
       return running;
     }
-    running = (async () => {
+    again = false;
+    running = Promise.resolve().then(async () => {
       try {
-        again = false;
-        await attempt();
-        if (again) await attempt();
+        // Merge requests during a pass. Pace sustained bursts after the first follow-up.
+        for (let pass = 0; ; pass++) {
+          if (pass >= 2) await delay(Math.min(5000, 250 * 2 ** (pass - 2)));
+          if (pass > 0) again = false;
+          await attempt();
+          if (!again) break;
+        }
       } finally {
         running = undefined;
       }
-    })();
+    });
     return running;
+  };
+}
+
+// A failed snapshot is no longer running, but it is still unsafe to acknowledge reads.
+export function createReadReconciler(
+  run: () => Promise<void>,
+  onReady: () => void,
+  onError: (error: unknown) => void,
+) {
+  const sync = createSync(async () => {
+    if (!stopped) await run();
+  });
+  let current: Promise<void> | undefined;
+  let ready = false;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let backoff = 2000;
+
+  function reconcile() {
+    if (stopped) return Promise.resolve();
+    clearTimeout(timer);
+    ready = false;
+    const task = sync();
+    if (current === task) return task;
+    current = task;
+    task.then(
+      () => {
+        if (current !== task) return;
+        current = undefined;
+        backoff = 2000;
+        ready = true;
+        onReady();
+      },
+      (error: unknown) => {
+        if (current !== task) return;
+        current = undefined;
+        const aborted = error instanceof ApiError && error.kind === 'abort';
+        const notify = !aborted && (backoff === 2000 || !transient(error));
+        if (aborted || transient(error)) {
+          timer = setTimeout(() => {
+            void reconcile().catch(() => {});
+          }, backoff);
+          backoff = Math.min(30000, backoff * 2);
+        }
+        if (notify) onError(error);
+      },
+    );
+    return task;
+  }
+  return {
+    reconcile,
+    canRead: () => ready,
+    stop() {
+      stopped = true;
+      ready = false;
+      current = undefined;
+      clearTimeout(timer);
+    },
   };
 }

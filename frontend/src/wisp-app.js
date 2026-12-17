@@ -7,7 +7,7 @@ import {createReadTracker,unreadCount,closeReadNotifications,unreadTabTitle} fro
 import './components/wisp-chat-picker.js';
 import './components/wisp-chat-controls.js';
 import './components/wisp-chat-search.js';
-import {collectRange,createSync} from './services/sync.ts';
+import {collectRange,createReadReconciler} from './services/sync.ts';
 import {sessionOutbox,bindOutbox,allowSending,stopSending} from './services/outbox.js';
 import { sessionDrafts,bindDrafts } from './core/drafts.js';
 import { chatMuted, muteLabel } from './core/chat-state.js';
@@ -20,7 +20,7 @@ import './components/wisp-connection.js';
 import './components/wisp-settings.js';
 import './components/wisp-gallery.js';
 import { $, displayName } from './lib/utils.js';
-import { apiJson } from './lib/api.ts';
+import { ApiError, apiJson } from './lib/api.ts';
 import { connectLiveEvents } from './services/live-events.ts';
 import { AppStore } from './core/app-store.ts';
 import { ChatStore } from './core/chat-store.ts';
@@ -99,14 +99,14 @@ let imageScrollIntent=null;
 function showToast(message,kind='error'){let el=$('#appToast');if(!el){el=document.createElement('div');el.id='appToast';app.appendChild(el)}el.className=`app-toast ${kind}`;el.textContent=message;el.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>{el.hidden=true},4500)}
 let navigation,conversation,gallery,pwa;
 let appUpdateAvailable=false,appUpdateApplying=false;
-let account=null,leaving=false,syncPending=false,liveVersion=0;
+let account=null,leaving=false,liveVersion=0;
 let hadConnection=false,liveInterrupted=false;
 const canReadHistory=()=>hadConnection&&!['disconnecting','waiting_for_qr','authenticating'].includes(appStore.connection.state);
 const readTracker=createReadTracker({getState:()=>({
  selectedChatId:route.selectedChatId,chatStates:chatStore.chatStates,readMode:appStore.readMode,
  messages:state.messages,chats:chatStore.chats,knownChats:chatStore.knownChats
 }),apiJson:(url,options)=>apiJson(url,{...options,headers:{...options.headers,'X-Wisp-Account':account}}),onState:applyChatState,onRead:closeReadNotifications,
- canRead:()=>account&&!leaving&&!syncPending&&!liveInterrupted&&!messages.get(route.selectedChatId)?.uncertain&&appStore.connection.state==='connected'&&document.visibilityState==='visible'&&Boolean(route.selectedChatId)&&route.view==='chat'&&!state.chatPreparing&&!state.messageLoading&&!state.chatLoadError&&!route.imageViewer&&!state.settingsOpen&&!state.chatPickerOpen&&viewHistory?.current().overlay!=='search'&&app.classList.contains('open')&&!app.classList.contains('initial-setup-mode'),
+ canRead:()=>account&&!leaving&&readSync.canRead()&&!liveInterrupted&&!messages.get(route.selectedChatId)?.uncertain&&appStore.connection.state==='connected'&&document.visibilityState==='visible'&&Boolean(route.selectedChatId)&&route.view==='chat'&&!state.chatPreparing&&!state.messageLoading&&!state.chatLoadError&&!route.imageViewer&&!state.settingsOpen&&!state.chatPickerOpen&&viewHistory?.current().overlay!=='search'&&app.classList.contains('open')&&!app.classList.contains('initial-setup-mode'),
  isRendered:id=>[...app.querySelectorAll('#messages [data-message-id]')].some(el=>el.dataset.messageId===id)
 });
 const markVisibleChatRead=()=>void readTracker.markVisible();
@@ -147,7 +147,7 @@ function returnFromGallery(){
 function connectionLabel(){if(appStore.connection.state==='connected'&&appStore.connection.syncing)return appStore.connection.syncPhase==='importing_history'?'Syncing chats…':appStore.connection.syncPhase==='settling_history'?'Finishing sync…':appStore.connection.syncPhase==='checking_history'?'Checking history…':'Syncing…';return({starting:'Starting…',disconnecting:'Disconnecting…',reconnecting:'Reconnecting…',waiting_for_qr:'Waiting for QR scan',authenticating:'Signing in…',connected:'Connected',disconnected:'Disconnected',error:'Connection error'}[appStore.connection.state]||appStore.connection.state)}
 function resetAccount(){
  if(leaving)return;
- leaving=true;stopSending();chatRequests.cancel();gallery.cancel();stopLive?.();
+ leaving=true;readSync.stop();stopSending();chatRequests.cancel();gallery.cancel();stopLive?.();
  app.replaceChildren();app.hidden=true;
  history.replaceState(null,'',window.location.pathname);
  window.location.reload();
@@ -745,11 +745,14 @@ pwa=createPwaService({store:appStore,apiJson,onStateChange:()=>{if(state.setting
  }});
 
 let stopLive,started=false,connectionEpoch=0;
-const synchronize=createSync(async()=>{
+const readSync=createReadReconciler(async()=>{
  if(leaving)return;
  const version=liveVersion,epoch=connectionEpoch;
+ function checkConnection(){
+  if(leaving||epoch!==connectionEpoch)throw new ApiError('abort','Connection changed.');
+ }
  const status=await apiJson('/api/status',{retry:false});
- if(leaving||epoch!==connectionEpoch)return;
+ checkConnection();
  const verified=verifyAccount(status.whatsapp);
  if(leaving)return;
  appStore.applyStatus(status);
@@ -760,32 +763,21 @@ const synchronize=createSync(async()=>{
  }
  applyChatStates(status.chat_states ?? []);
  const [config,chats]=await Promise.all([apiJson('/api/config',{retry:false}),apiJson('/api/chats',{retry:false})]);
- if(leaving||epoch!==connectionEpoch)return;
+ checkConnection();
  if(version===liveVersion){applyConfig(config);chatStore.replace(chats)}
- else {void synchronize().catch(()=>{})}
+ else {resume();return}
  scheduleMuteRefresh();renderShell({refreshMessages:false});
  if(started){
   messages.invalidateInactive();
   await refreshSelectedMessages();
   if(!leaving&&epoch===connectionEpoch)await syncReactions();
  }
+ checkConnection();
+},()=>markVisibleChatRead(),error=>{
+ if(error.kind==='auth'){stopSending();appStore.sendEnabled=false;renderShell({refreshMessages:false})}
+ showToast(error.message||'Refresh failed.');
 });
-let pendingSync;
-function reconcileUnread(){
- syncPending=true;
- const task=synchronize();
- if(task===pendingSync)return task;
- pendingSync=task;
- task.then(()=>{
-  if(pendingSync!==task)return;
-  syncPending=false;markVisibleChatRead();
- },error=>{
-  if(error.kind==='auth'){stopSending();appStore.sendEnabled=false;renderShell({refreshMessages:false})}
-  if(error.kind==='abort'&&pendingSync===task&&!leaving){syncPending=false;markVisibleChatRead()}
-  if(error.kind!=='abort')showToast(error.message||'Refresh failed.');
- });
- return task;
-}
+const reconcileUnread=readSync.reconcile;
 function resume(){void reconcileUnread().catch(()=>{})}
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')resume()});
 window.addEventListener('online',resume);
