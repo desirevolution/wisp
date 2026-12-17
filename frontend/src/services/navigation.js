@@ -1,3 +1,4 @@
+import { isDesktop } from '../lib/layout.js';
 import { ViewRequest } from '../lib/view-request.ts';
 import { apiJson } from '../lib/api.ts';
 
@@ -11,7 +12,6 @@ export function createNavigation({ app, state, route, appStore, chatStore, selec
   const searchRequest = new ViewRequest();
   let globalListenersInstalled = false;
   const $ = (selector) => document.querySelector(selector);
-  const desktop = () => window.matchMedia('(min-width: 801px)').matches;
   const keyboardItems = () => [...document.querySelectorAll('#chatList .chat,#chatList .search-hit')];
 
   function renderChatList() {
@@ -31,27 +31,22 @@ export function createNavigation({ app, state, route, appStore, chatStore, selec
     const active = document.activeElement;
     const isComposer = active?.id === 'composerInput';
     const isSearch = active?.id === 'search';
-    hint.hidden = !desktop() || !state.keyboardNavActive || isComposer || isSearch;
+    hint.hidden = !isDesktop() || !state.keyboardNavActive || isComposer || isSearch;
     hint.classList.toggle('active', !hint.hidden);
     hint.title = hint.hidden ? '' : 'Arrow keys navigate · Enter opens';
-    const list=$('#chatList');if(list){list.keyboardSelection=state.keyboardNavActive?state.keyboardSelection:null;list.requestUpdate()}
   }
 
   function updateActivePane() {
-    if (!desktop()) return;
+    if (!isDesktop()) return;
     app.classList.toggle('pane-left', state.activePane === 'left');
     app.classList.toggle('pane-right', state.activePane === 'right');
   }
 
   function applyKeyboardSelection() {
     const list = $('#chatList');
-    if (list) {
-      list.keyboardSelection = state.keyboardNavActive ? state.keyboardSelection : null;
-      list.requestUpdate();
-    }
-    const items = keyboardItems();
-    items.forEach(el => el.classList.toggle('keyboard-selected', state.keyboardNavActive && Boolean(state.keyboardSelection) && el.dataset.key === state.keyboardSelection));
-    const selected=items.find(el=>el.dataset.key===state.keyboardSelection);
+    const key = state.keyboardNavActive ? state.keyboardSelection : null;
+    if (list) list.keyboardSelection = key;
+    const selected = key ? keyboardItems().find(el => el.dataset.key === key) : null;
     selected?.scrollIntoView({block:'nearest'});
     if(state.keyboardNavActive&&document.activeElement?.id!=='search')selected?.focus({preventScroll:true});
     updateKeyboardModeIndicator();
@@ -170,7 +165,7 @@ export function createNavigation({ app, state, route, appStore, chatStore, selec
     if (globalListenersInstalled) return;
     globalListenersInstalled = true;
     document.addEventListener('keydown', event => {
-      if (state.chatPickerOpen || document.querySelector('dialog[open]') || event.defaultPrevented || event.target.closest?.('.image-viewer,.message-actions,.message-popover,.reaction-chips,.quoted-message,wisp-emoji-picker') || !desktop() || state.settingsOpen || appStore.connection.state !== 'connected') return;
+      if (state.chatPickerOpen || document.querySelector('dialog[open]') || event.defaultPrevented || event.target.closest?.('.image-viewer,.message-actions,.message-popover,.reaction-chips,.quoted-message,wisp-emoji-picker') || !isDesktop() || state.settingsOpen || appStore.connection.state !== 'connected') return;
       const active = document.activeElement;
       const isComposer = active?.id === 'composerInput';
       const isSearch = active?.id === 'search';
@@ -211,7 +206,7 @@ export function createNavigation({ app, state, route, appStore, chatStore, selec
       }
     });
     document.addEventListener('pointerdown', event => {
-      if (state.chatPickerOpen || !desktop() || state.settingsOpen || appStore.connection.state !== 'connected') return;
+      if (state.chatPickerOpen || !isDesktop() || state.settingsOpen || appStore.connection.state !== 'connected') return;
       if (event.target.closest('button,input,textarea,a,[contenteditable="true"],.chat,.search-hit,.bubble,.media-tile,.link-card,.modal,.chat-controls,.image-viewer')) return;
       if (event.target.closest('.sidebar')) activateChatPane();
       else if (event.target.closest('.conversation')) activateConversationPane();

@@ -1,3 +1,4 @@
+import { isDesktop } from '../lib/layout.js';
 import { replyThumbnail } from '../lib/reply-thumbnail.js';
 import { LitElement, html } from 'lit';
 import { icon } from '../lib/icons.js';
@@ -73,7 +74,7 @@ export class WispComposer extends LitElement {
     if (e.key === 'Escape' && (this.pickerOpen || this.draft.reply)) {
       e.preventDefault(); e.stopPropagation(); if (this.pickerOpen) this.closePicker(); else this.cancelReply(); return;
     }
-    if (e.key === 'Enter' && !e.shiftKey && window.matchMedia('(min-width: 801px)').matches) { e.preventDefault(); void this.send(); }
+    if (e.key === 'Enter' && !e.shiftKey && isDesktop()) { e.preventDefault(); void this.send(); }
   }
   _attachImage(file) {
     if (this.blocked || !this.chatId || this.draft.sending || !file) return;
@@ -120,7 +121,7 @@ export class WispComposer extends LitElement {
     sessionDrafts.update(chat,{text:'',reply:null,image:null,error:''});
     this.closePicker();this._hideCompletion();
     await this.updateComplete;
-    if(this.chatId===chat&&window.matchMedia('(min-width:801px)').matches&&[this.input,this.querySelector('#sendBtn')].includes(document.activeElement))this.focusInput();
+    if(this.chatId===chat&&isDesktop()&&[this.input,this.querySelector('#sendBtn')].includes(document.activeElement))this.focusInput();
     return done;
   }
 

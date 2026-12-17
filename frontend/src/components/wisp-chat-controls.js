@@ -1,3 +1,4 @@
+import { isDesktop } from '../lib/layout.js';
 import { navigateMenu } from '../lib/menu-keys.js';
 import { LitElement, html } from 'lit';
 import { icon } from '../lib/icons.js';
@@ -21,7 +22,7 @@ export class WispChatControls extends LitElement {
  async present(){
   await this.updateComplete;
   const dialog=this.querySelector('dialog');if(!this.mode||!dialog)return;
-  const popup=window.matchMedia('(min-width:801px)').matches&&this.mode!=='close';
+  const popup=isDesktop()&&this.mode!=='close';
   if(dialog.open&&this._popup!==popup)dialog.close();
   this._popup=popup;dialog.classList.toggle('chat-controls-popup',popup);
   if(!dialog.open){if(popup)dialog.show();else dialog.showModal()}

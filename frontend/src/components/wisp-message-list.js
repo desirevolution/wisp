@@ -1,3 +1,4 @@
+import { isDesktop } from '../lib/layout.js';
 import { navigateMenu } from '../lib/menu-keys.js';
 import { keyed } from 'lit/directives/keyed.js';
 import { replyThumbnail } from '../lib/reply-thumbnail.js';
@@ -79,14 +80,13 @@ export class WispMessageList extends LitElement {
 
   connectedCallback(){super.connectedCallback();document.addEventListener('pointerdown',this._outside);window.addEventListener('resize',this._resize);this.addEventListener('scroll',this._scroll);document.addEventListener('pointermove',this._pressMove,{passive:true});document.addEventListener('pointerup',this._pressEnd,true);document.addEventListener('pointercancel',this._pressEnd,true);document.addEventListener('touchend',this._touchEndAfterHold,{capture:true,passive:false});document.addEventListener('contextmenu',this._contextAfterHold,true);document.addEventListener('click',this._clickAfterHold,true)}
   disconnectedCallback(){this.cancelPress();this._heldClick=null;this.closePanel(false);document.removeEventListener('pointermove',this._pressMove);document.removeEventListener('pointerup',this._pressEnd,true);document.removeEventListener('pointercancel',this._pressEnd,true);document.removeEventListener('touchend',this._touchEndAfterHold,true);document.removeEventListener('contextmenu',this._contextAfterHold,true);document.removeEventListener('click',this._clickAfterHold,true);document.removeEventListener('pointerdown',this._outside);window.removeEventListener('resize',this._resize);this.removeEventListener('scroll',this._scroll);super.disconnectedCallback()}
-  mobile(){return window.matchMedia('(max-width:800px)').matches}
   canCopyImage(m){return ['image','sticker'].includes(m.type)&&m.has_media&&m.media_id&&m.media_status==='ready'}
   canAct(m){return !m.outbox&&!m.deleted&&(this.sendEnabled||Boolean(m.body)||this.canCopyImage(m))}
   holdBlocked(){return this._heldClick&&performance.now()<this._heldClick.until}
   cancelPress(){if(this._press)clearTimeout(this._press.timer);this._press=null}
   startPress(event,message){
     this.cancelPress();this._heldClick=null;
-    if(!this.mobile()||!this.canAct(message)||event.button!==0||event.isPrimary===false||event.target.closest('button,input,textarea,audio,video'))return;
+    if(isDesktop()||!this.canAct(message)||event.button!==0||event.isPrimary===false||event.target.closest('button,input,textarea,audio,video'))return;
     if(document.activeElement?.matches('textarea,input,[contenteditable="true"]'))event.preventDefault();
     const anchor=event.currentTarget;
     this._press={pointerId:event.pointerId,x:event.clientX,y:event.clientY,timer:setTimeout(()=>{
@@ -98,7 +98,7 @@ export class WispMessageList extends LitElement {
     },450)};
   }
   messageContext(event,message){
-    if(!this.mobile()||!this.canAct(message)||event.target.closest('button,input,textarea,audio,video'))return;
+    if(isDesktop()||!this.canAct(message)||event.target.closest('button,input,textarea,audio,video'))return;
     const press=this._press;event.preventDefault();this.cancelPress();
     this._heldClick={id:message.id,pointerId:press?.pointerId,active:Boolean(press),until:press?Infinity:performance.now()+800};
     if(this.menu?.id!==message.id)void this.openPanel('actions',message,{currentTarget:event.currentTarget});
@@ -106,7 +106,7 @@ export class WispMessageList extends LitElement {
   messageKey(event,message){
     if(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')){
       if(!this.canAct(message))return;
-      event.preventDefault();event.stopPropagation();void this.openPanel(this.mobile()?'actions':'more',message,event);
+      event.preventDefault();event.stopPropagation();void this.openPanel(!isDesktop()?'actions':'more',message,event);
     }
   }
   async panelView(view){if(!this.menu)return;this.menu={...this.menu,view,error:''};await this.updateComplete;this.querySelector('.message-sheet-content button:not(:disabled)')?.focus({preventScroll:true})}

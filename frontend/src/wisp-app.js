@@ -1,3 +1,4 @@
+import { isDesktop } from './lib/layout.js';
 import { MessageStore } from './core/message-store.ts';
 import { ViewRequest } from './lib/view-request.ts';
 import {loadUnreadOpening} from './services/chat-opening.js';
@@ -123,7 +124,7 @@ function backToSelection(fromHistory=false){
   if(state.settingsOpen)closeSettings();
   navigation.clearSearch();conversation.resetForChat();
   route.selectedChatId=null;route.view='chat';state.activePane='left';
-  state.keyboardNavActive=window.matchMedia('(min-width: 801px)').matches;
+  state.keyboardNavActive=isDesktop();
   state.keyboardSelection=previous?`chat:${previous}`:null;
   app.classList.remove('open');renderShell();
   requestAnimationFrame(()=>{if(route.selectedChatId||app.classList.contains('open'))return;const chat=[...app.querySelectorAll('#chatList .chat')].find(el=>el.dataset.id===previous);(chat||$('#settingsBtn'))?.focus({preventScroll:true})});
@@ -587,7 +588,7 @@ function openImageViewer(image,{history=true}={}){
   route.imageViewer=image;renderShell({refreshMessages:false});
   $('#back')?.focus({preventScroll:true});
 }
-function focusComposer(){if(state.chatPreparing||!appStore.sendEnabled||!route.selectedChatId||route.view!=='chat'||!window.matchMedia('(min-width: 801px)').matches||state.settingsOpen)return;state.activePane='right';state.keyboardNavActive=false;requestAnimationFrame(()=>{if(route.view!=='chat'||state.chatPreparing||state.chatPickerOpen||state.settingsOpen||route.imageViewer||$('#chatControls')?.mode||document.querySelector('dialog[open]'))return;$('#composer')?.focusInput();navigation?.updateKeyboardModeIndicator();navigation?.updateActivePane()})}
+function focusComposer(){if(state.chatPreparing||!appStore.sendEnabled||!route.selectedChatId||route.view!=='chat'||!isDesktop()||state.settingsOpen)return;state.activePane='right';state.keyboardNavActive=false;requestAnimationFrame(()=>{if(route.view!=='chat'||state.chatPreparing||state.chatPickerOpen||state.settingsOpen||route.imageViewer||$('#chatControls')?.mode||document.querySelector('dialog[open]'))return;$('#composer')?.focusInput();navigation?.updateKeyboardModeIndicator();navigation?.updateActivePane()})}
 function wireComposer(){const composer=$('#composer');if(!composer)return;composer.chatId=route.selectedChatId;composer.blocked=state.chatPreparing}
 function syncSettings(){const el=$('#settings');if(!el)return;el.version=appStore.version;el.releaseUpdate=appStore.update;el.status=appStore.connection;el.followNewMessages=appStore.followNewMessages;el.readMode=appStore.readMode;el.mirrorOnly=appStore.mirrorOnly;el.pushEnabled=appStore.device.pushEnabled;el.pushTestEnabled=Boolean(appStore.pushStatus?.test_enabled);el.pushSubscriptions=appStore.pushStatus?.subscriptions||0;el.installAvailable=Boolean(appStore.device.installPrompt);el.standalone=appStore.device.isStandalone}
 function renderSettings(){const el=$('#settings');if(!el)return;el.hidden=!state.settingsOpen;for(const node of app.querySelectorAll('.sidebar,.conversation,.sidebar-resize'))node.inert=state.settingsOpen;wireSettings(el);syncSettings()}

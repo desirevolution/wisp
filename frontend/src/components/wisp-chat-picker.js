@@ -1,3 +1,4 @@
+import { isDesktop } from '../lib/layout.js';
 import { ViewRequest } from '../lib/view-request.ts';
 import { LitElement, html } from 'lit';
 import { icon } from '../lib/icons.js';
@@ -15,7 +16,7 @@ export class WispChatPicker extends LitElement {
   ++this._session;this.opened=true;this.query='';this.options=[];this.error='';this.busy=false;
   void this.load();await this.updateComplete;
   if(!this.opened||this.blocked)return;
-  const focus=window.matchMedia('(min-width:801px)').matches?'input':'.picker-back';
+  const focus=isDesktop()?'input':'.picker-back';
   this.querySelector(focus)?.focus({preventScroll:true});
  }
  hide(){if(!this.opened)return;this.opened=false;this._request.cancel();++this._session}
