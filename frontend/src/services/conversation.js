@@ -1,5 +1,6 @@
 import {sessionOutbox} from './outbox.js';
 export function createConversation({ app, state, messages, route, appStore, chatStore, apiJson, chatSignal = () => undefined, onRetryMedia, onReply, onReaction, onQuote }) {
+  let scrollInput = 0;
   let initialScrollTimer = null;
   let initialScrollObserver = null;
   const $ = selector => app.querySelector(selector);
@@ -28,6 +29,7 @@ export function createConversation({ app, state, messages, route, appStore, chat
   }
 
   function cancelInitialScroll() {
+    scrollInput++;
     if (!['initial','follow'].includes(state.scrollMode)) return;
     state.scrollMode = 'idle';
     clearInitialTimer();
@@ -58,7 +60,29 @@ export function createConversation({ app, state, messages, route, appStore, chat
     });
   }
 
+  // A chat can be reopened while Lit is updating. Its ID alone is insufficient.
+  function currentView() {
+    const id = route.selectedChatId, signal = chatSignal();
+    return () => route.view === 'chat' && route.selectedChatId === id &&
+      !signal?.aborted && signal === chatSignal();
+  }
+
+  async function refreshMessages(mode = 'follow', options = {}) {
+    if (!route.selectedChatId || route.view !== 'chat') return false;
+    const current = currentView(), input = scrollInput;
+    const bottom = mode === 'bottom' || (mode === 'follow' && isNearBottom());
+    const anchor = bottom && state.scrollMode !== 'prepend' ? null : captureScrollAnchor();
+    const el = await renderMessages();
+    if (!current() || !el || el !== $('#messages')) return false;
+    if (input === scrollInput && !state.chatPreparing) {
+      if (bottom && (state.scrollMode !== 'prepend' || options.force)) scrollBottom(options);
+      else restoreScrollAnchor(anchor, el);
+    }
+    return true;
+  }
+
   async function renderMessages({ loading = state.messageLoading } = {}) {
+    const current = currentView();
     const el = ensureMessageList();
     if (!el) return null;
     el.chatId=route.selectedChatId;
@@ -72,6 +96,7 @@ export function createConversation({ app, state, messages, route, appStore, chat
     el.hasSelection = Boolean(route.selectedChatId);
     el.isGroup = chatStore.chats.find(chat => chat.id === route.selectedChatId)?.type === 'group';
     await el.updateComplete;
+    if (!current()) return null;
     if(!state.chatPreparing)wireInitialMediaScroll(el);
     updateNewButton();
     return el;
@@ -206,9 +231,9 @@ export function createConversation({ app, state, messages, route, appStore, chat
     if (!el) return;
     if (initial) state.scrollMode = 'initial';
     else if (state.scrollMode !== 'initial') state.scrollMode = 'follow';
-    const chatId=route.selectedChatId;
+    const current = currentView();
     const go = () => {
-      if (chatId!==route.selectedChatId || !['initial','follow'].includes(state.scrollMode) || appStore.connection.state!=='connected') return;
+      if (!current() || !['initial','follow'].includes(state.scrollMode) || appStore.connection.state!=='connected') return;
       setScrollTop(el, el.scrollHeight);
       state.newWhileReading = 0;
       updateNewButton();
@@ -217,10 +242,10 @@ export function createConversation({ app, state, messages, route, appStore, chat
     // only account for layout settling and must still belong to this chat.
     go();
     requestAnimationFrame(() => {
-      if(chatId!==route.selectedChatId)return;
+      if(!current())return;
       go();
       requestAnimationFrame(() => {
-        if(chatId!==route.selectedChatId)return;
+        if(!current())return;
         go();
         wireInitialMediaScroll(el);
         if (!initial && state.scrollMode === 'follow') state.scrollMode = 'idle';
@@ -258,6 +283,7 @@ export function createConversation({ app, state, messages, route, appStore, chat
     positionMessages,
     wireMessageList,
     renderMessages,
+    refreshMessages,
     loadOlder,
     captureScrollAnchor,
     restoreScrollAnchor,

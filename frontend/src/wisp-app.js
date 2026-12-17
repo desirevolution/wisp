@@ -414,8 +414,7 @@ function scheduleChatListRefresh(){
 async function updateReactionView(data){
   if(!messages.change(data.chat_id,data.message_id,{reaction:data}))return;
   if(route.selectedChatId!==data.chat_id||!messages.get(data.chat_id)?.byId.has(data.message_id))return;
-  const anchor=conversation.captureScrollAnchor(),bottom=conversation.isNearBottom();
-  if(route.view==='chat'){await conversation.renderMessages();if(route.selectedChatId!==data.chat_id)return;if(bottom)conversation.scrollBottom();else conversation.restoreScrollAnchor(anchor)}
+  await conversation.refreshMessages();
 }
 async function setReaction({message,emoji}){
   if(!account||leaving||liveInterrupted||!appStore.sendEnabled||appStore.mirrorOnly||state.pendingReactions.has(message.id))return;
@@ -433,16 +432,10 @@ function applyEdit(data){
   return true;
 }
 async function updateEditView(data){
-  if(!applyEdit(data)||route.view!=='chat')return;
-  const token=chatLoadToken;
-  const anchor=conversation.captureScrollAnchor(),atBottom=conversation.isNearBottom();
-  await conversation.renderMessages();
-  if(token!==chatLoadToken)return;
-  if(atBottom)conversation.scrollBottom();else conversation.restoreScrollAnchor(anchor);
+  if(applyEdit(data))await conversation.refreshMessages();
 }
 async function updateDeletionView(data){
   const token=chatLoadToken;
-  const anchor=conversation.captureScrollAnchor();
   messages.change(data.chat_id,data.message_id,{deleted:true});
   if(route.selectedChatId===data.chat_id&&!messages.get(data.chat_id)?.byId.has(data.message_id)){
     try{
@@ -451,9 +444,7 @@ async function updateDeletionView(data){
       if(target&&token===chatLoadToken)messages.merge(data.chat_id,[target]);
     }catch{} // Local target may have been explicitly purged.
   }
-  if(token!==chatLoadToken||route.view!=='chat')return;
-  await conversation.renderMessages();
-  if(token===chatLoadToken)conversation.restoreScrollAnchor(anchor);
+  if(token===chatLoadToken)await conversation.refreshMessages('preserve');
 }
 async function syncReactions(){
   const signal=chatLoadToken,chat=route.selectedChatId;if(!chat||!state.messages.length)return;
@@ -476,8 +467,7 @@ async function syncReactions(){
     for(const data of changes??[])applyEdit(data);
   }
   renderChatList();
-  const anchor=conversation.captureScrollAnchor();
-  if(route.view==='chat'){await conversation.renderMessages();if(!signal?.aborted)conversation.restoreScrollAnchor(anchor)}
+  await conversation.refreshMessages('preserve');
 }
 function rebuild(timeline,rows,baseline){
  // Retain live arrivals newer than the REST snapshot during a reset.
@@ -492,15 +482,11 @@ async function refreshSelectedMessages(){
  const baseline=[...timeline.byId.keys()];
  const {rows,rebuild:reset}=await collectRange(id,timeline.boundary,timeline.rows[0]?.id,url=>apiJson(url,{signal:token,retry:false}));
  if(route.selectedChatId!==id||token!==chatLoadToken||leaving)return;
- const anchor=conversation.captureScrollAnchor(),bottom=conversation.isNearBottom();
  if(reset)rebuild(timeline,rows,baseline);
  messages.merge(id,rows);
  timeline.boundary=rows.at(-1)?.id;
  timeline.uncertain=false;
- if(route.view!=='chat')return;
- await conversation.renderMessages();if(route.selectedChatId!==id||token!==chatLoadToken)return;
- if(bottom||reset)conversation.scrollBottom();else conversation.restoreScrollAnchor(anchor);
- markVisibleChatRead();
+ if(await conversation.refreshMessages(reset?'bottom':'follow'))markVisibleChatRead();
 }
 function renderShell({refreshMessages=true}={}){
   const connected=appStore.connection.state==='connected',initialSetup=connected&&appStore.connection.initialBootstrap===true;
@@ -729,16 +715,15 @@ async function restoreView(target){
 }
 function observeOutbox(){sessionOutbox.subscribe(({type,entry})=>{
   if(type==='acknowledged'&&entry){
-    void apiJson(`/api/chats/${encodeURIComponent(entry.chatId)}/messages/${encodeURIComponent(entry.serverId||entry.id)}/context`).then(rows=>{
-      if(route.selectedChatId!==entry.chatId)return;
-      const anchor=conversation.captureScrollAnchor(),bottom=conversation.isNearBottom();
+    const token=chatLoadToken;
+    void apiJson(`/api/chats/${encodeURIComponent(entry.chatId)}/messages/${encodeURIComponent(entry.serverId||entry.id)}/context`,{signal:token}).then(rows=>{
+      if(token!==chatLoadToken||route.selectedChatId!==entry.chatId)return;
       messages.merge(entry.chatId,rows??[]);
-      void conversation.renderMessages().then(()=>{if(route.selectedChatId!==entry.chatId)return;if(bottom)conversation.scrollBottom();else conversation.restoreScrollAnchor(anchor)});
+      return conversation.refreshMessages();
     }).catch(()=>{});
   }
   if(!route.selectedChatId||route.view!=='chat'||state.chatPreparing||(entry&&entry.chatId!==route.selectedChatId))return;
-  const chat=route.selectedChatId,anchor=conversation.captureScrollAnchor(),bottom=conversation.isNearBottom();
-  void conversation.renderMessages().then(()=>{if(route.selectedChatId!==chat||route.view!=='chat')return;if(type==='enqueued'||bottom)conversation.scrollBottom({initial:true,force:true});else conversation.restoreScrollAnchor(anchor)});
+  void conversation.refreshMessages(type==='enqueued'?'bottom':'follow',{initial:true,force:true});
 })}
 navigation.installGlobalListeners();
 pwa=createPwaService({store:appStore,apiJson,onStateChange:()=>{if(state.settingsOpen)syncSettings()},onError:message=>showToast(message),
@@ -845,11 +830,7 @@ const handlers={
   if(route.selectedChatId!==d.chatId)return;
   if(route.view==='gallery'){gallery.refresh();return}
   if(route.view!=='chat'||!messages.get(d.chatId)?.byId.has(d.messageId))return;
-  const token=chatLoadToken,anchor=conversation.captureScrollAnchor(),atBottom=conversation.isNearBottom();
-  await conversation.renderMessages();
-  if(token!==chatLoadToken)return;
-  if(atBottom&&state.scrollMode!=='prepend')conversation.scrollBottom();
-  else conversation.restoreScrollAnchor(anchor);
+  await conversation.refreshMessages();
 },
 'metadata':()=>loadChats(),
 'parse-error':({type,error})=>console.warn(`Invalid SSE ${type} payload`,error),
