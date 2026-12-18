@@ -195,7 +195,9 @@ func (s *Service) SendImage(ctx context.Context, chat, caption, replyTo string, 
 		log.Printf("[send-image] acknowledged message=%s persistence_error=%v\n", id, err)
 		return id, nil
 	}
-	_ = s.store.SaveMediaPayload(id, m.Raw)
+	if err := s.store.SaveMediaPayload(id, m.Raw); err != nil {
+		log.Printf("[send-image] event=descriptor_failed message=%s error=%q", id, err)
+	}
 	s.rememberMedia(id, imageMsg)
 	row, err := s.store.MediaReady(id, details.mime, "image"+safeExt(details.mime, ""), path, int64(len(data)))
 	if err == nil {

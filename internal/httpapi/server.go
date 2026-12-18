@@ -84,7 +84,7 @@ func (s *Server) queueVisibleMedia(messageID, kind, status string) bool {
 			delete(s.mediaQueued, messageID)
 			s.mediaQueueMu.Unlock()
 		}()
-		if err := s.wa.PrefetchMedia(messageID); err != nil {
+		if err := s.wa.PrefetchMedia(messageID); err != nil && !errors.Is(err, whatsapp.ErrMediaRetryPending) {
 			log.Printf("[media-queue] failed message=%s: %v\n", messageID, err)
 			return
 		}
@@ -536,7 +536,9 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if fetchErr != nil {
-			log.Printf("[media] lazy fetch failed id=%s message=%s: %v\n", row.ID, row.MessageID, fetchErr)
+			if !errors.Is(fetchErr, whatsapp.ErrMediaRetryPending) {
+				log.Printf("[media] lazy fetch failed id=%s message=%s: %v\n", row.ID, row.MessageID, fetchErr)
+			}
 			jsonOut(w, 409, map[string]string{"error": fetchErr.Error()})
 			return
 		}

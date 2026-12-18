@@ -281,30 +281,9 @@ func (s *Store) MessageByID(id string) (*model.Message, error) {
 	return &m, nil
 }
 
-func (s *Store) OldestMessage(chat string) (*model.Message, error) {
-	chat = s.ResolveChat(chat)
-	var m model.Message
-	var sid, sn sql.NullString
-	var fm int
-	e := s.DB.QueryRow(`SELECT id,whatsapp_id,chat_id,sender_id,sender_name,from_me,type,COALESCE(body,''),has_media,timestamp FROM messages WHERE chat_id=? ORDER BY timestamp ASC,id ASC LIMIT 1`, chat).Scan(&m.ID, &m.WhatsAppID, &m.ChatID, &sid, &sn, &fm, &m.Type, &m.Body, &m.HasMedia, &m.Timestamp)
-	if e != nil {
-		return nil, e
-	}
-	if sid.Valid {
-		m.SenderID = &sid.String
-	}
-	if sn.Valid {
-		m.SenderName = &sn.String
-	}
-	m.FromMe = fm
-	return &m, nil
-}
-func (s *Store) SetHistoryExhausted(chat string, exhausted bool) {
-	v := 0
-	if exhausted {
-		v = 1
-	}
-	_, _ = s.DB.Exec(`UPDATE chats SET history_exhausted=? WHERE id=?`, v, s.ResolveChat(chat))
+func (s *Store) SetHistoryExhausted(chat string, exhausted bool) error {
+	_, err := s.DB.Exec(`UPDATE chats SET history_exhausted=? WHERE id=?`, exhausted, s.ResolveChat(chat))
+	return err
 }
 
 // History queries use the canonical chat ID selected by the caller.
@@ -750,7 +729,6 @@ func (s *Store) ConfigOverride(key string) (string, bool) {
 	v, ok := s.overrides[key]
 	return v, ok
 }
-func (s *Store) ConfigManaged(key string) bool { _, ok := s.ConfigOverride(key); return ok }
 
 func (s *Store) SetConfigString(key, value string) error {
 	_, err := s.DB.Exec(`INSERT INTO app_config(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at WHERE app_config.value IS NOT excluded.value`, key, value, time.Now().Unix())

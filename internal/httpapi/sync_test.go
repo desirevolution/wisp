@@ -28,7 +28,9 @@ func TestPageAvailability(t *testing.T) {
 	cursor := "beforeTs=1&beforeId=first"
 	check(cursor+"&localOnly=1", 200)
 	check(cursor, 503)
-	st.SetHistoryExhausted("c", true)
+	if err := st.SetHistoryExhausted("c", true); err != nil {
+		t.Fatal(err)
+	}
 	check(cursor, 200)
 	w := httptest.NewRecorder()
 	historyFailure(w, context.DeadlineExceeded)

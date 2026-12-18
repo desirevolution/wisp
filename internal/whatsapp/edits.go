@@ -7,6 +7,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 	"log"
+	"log/slog"
 	buspkg "wisp/internal/events"
 	"wisp/internal/model"
 )
@@ -80,7 +81,7 @@ func (s *Service) onEdit(e *events.Message) bool {
 	if changed, err := s.store.SaveEdit(change); err != nil {
 		log.Printf("[edit] save failed message=%s: %v\n", key.GetID(), err)
 	} else if changed {
-		log.Printf("[edit] applied message=%s from_me=%t\n", key.GetID(), e.Info.IsFromMe)
+		slog.Debug("[edit]", "event", "applied", "message", key.GetID(), "from_me", e.Info.IsFromMe)
 		s.publishEdit(ctx, chat.String(), key.GetID())
 	}
 	return true

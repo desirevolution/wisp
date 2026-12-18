@@ -1,7 +1,6 @@
 package whatsapp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 	"log"
+	"log/slog"
 	"time"
 	buspkg "wisp/internal/events"
 	"wisp/internal/model"
@@ -98,7 +98,7 @@ func (s *Service) requestMediaRetry(id string, dl whatsmeow.DownloadableMessage)
 		return true
 	}
 	msg := downloadableToMessage(dl)
-	if msg == nil || len(mediaKey(dl)) != 32 {
+	if msg == nil || len(dl.GetMediaKey()) != 32 {
 		return false
 	}
 	// The asynchronous response must not mutate a descriptor being downloaded elsewhere.
@@ -121,21 +121,13 @@ func (s *Service) requestMediaRetry(id string, dl whatsmeow.DownloadableMessage)
 	s.mediaRetryPending[id] = a
 	s.mediaMu.Unlock()
 	if err = s.store.MediaPending(id); err != nil {
+		log.Printf("[media-retry] event=pending_failed message=%s error=%q", id, err)
 		s.finishMediaRetry(id, a)
 		return false
 	}
-	// Diagnose descriptors without logging keys, URLs or message contents.
-	if len(m.Raw) > 0 {
-		var original waE2E.Message
-		if proto.Unmarshal(m.Raw, &original) == nil {
-			if d := downloadable(&original); d != nil {
-				log.Printf("[media-retry] descriptor message=%s original_key_match=%t original_enc_hash_match=%t original_plain_hash_match=%t original_ids=%t\n", id, bytes.Equal(d.GetMediaKey(), clone.GetMediaKey()), bytes.Equal(d.GetFileEncSHA256(), clone.GetFileEncSHA256()), bytes.Equal(d.GetFileSHA256(), clone.GetFileSHA256()), m.OriginalChat != "" && m.OriginalSender != "")
-			}
-		}
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if err = s.mediaTransport().SendMediaRetryReceipt(ctx, info, mediaKey(clone)); err != nil {
+	if err = s.mediaTransport().SendMediaRetryReceipt(ctx, info, clone.GetMediaKey()); err != nil {
 		s.failMediaRetry(id, err)
 		s.finishMediaRetry(id, a)
 		return false
@@ -168,7 +160,7 @@ func (s *Service) onMediaRetry(evt *events.MediaRetry) {
 		a.timer.Stop()
 	}
 	s.mediaMu.Unlock()
-	data, err := whatsmeow.DecryptMediaRetryNotification(evt, mediaKey(a.dl))
+	data, err := whatsmeow.DecryptMediaRetryNotification(evt, a.dl.GetMediaKey())
 	if err != nil {
 		s.failMediaRetry(id, err)
 		s.finishMediaRetry(id, a)
@@ -183,7 +175,7 @@ func (s *Service) completeMediaRetry(id string, a *mediaRetryAttempt, data *waMm
 		return
 	}
 	path := data.GetDirectPath()
-	log.Printf("[media-retry] response message=%s result=%s path_changed=%t usable_path=true\n", id, data.GetResult(), path != mediaDirectPath(a.dl))
+	slog.Debug("[media-retry]", "event", "response", "message", id, "path_changed", path != a.dl.GetDirectPath())
 	if !setDirectPath(a.dl, path) {
 		s.failMediaRetry(id, fmt.Errorf("unsupported media type"))
 		return

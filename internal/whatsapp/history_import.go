@@ -210,12 +210,10 @@ func (s *Service) importConversation(conv *waHistorySync.Conversation, onDemand 
 	// Paging anchors come from the concrete API beforeId/beforeTs boundary.
 	// Bootstrap and ON_DEMAND imports never move an independent cursor.
 	if onDemand {
-		switch conv.GetEndOfHistoryTransferType() {
-		case waHistorySync.Conversation_COMPLETE_AND_NO_MORE_MESSAGE_REMAIN_ON_PRIMARY:
-			s.store.SetHistoryExhausted(canonical, true)
-		default:
-			// Values 0, 2 and 3 are not equivalent to "no more messages".
-			s.store.SetHistoryExhausted(canonical, false)
+		// Values 0, 2 and 3 do not establish that the primary has no more messages.
+		exhausted := conv.GetEndOfHistoryTransferType() == waHistorySync.Conversation_COMPLETE_AND_NO_MORE_MESSAGE_REMAIN_ON_PRIMARY
+		if err := s.store.SetHistoryExhausted(canonical, exhausted); err != nil {
+			log.Printf("[history] event=save_boundary_failed exhausted=%t error=%q", exhausted, err)
 		}
 	}
 	return imported

@@ -92,7 +92,6 @@ func (s *Service) downloadMediaAttempt(messageID, chatID string, dl whatsmeow.Do
 	mimeType, filename := mediaMeta(dl)
 	path, size, err := s.downloadToCache(messageID, dl, mimeType, filename)
 	if err != nil {
-		log.Printf("[media] download failed message=%s: %v\n", messageID, err)
 		if errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith403) ||
 			errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith404) ||
 			errors.Is(err, whatsmeow.ErrMediaDownloadFailedWith410) ||
@@ -103,11 +102,7 @@ func (s *Service) downloadMediaAttempt(messageID, chatID string, dl whatsmeow.Do
 				return s.mediaFetchResult(messageID)
 			}
 		}
-		if !allowRetry {
-			log.Printf("[media-retry] final_failure message=%s stage=refreshed_download automatic_retry=false key_bytes=%d enc_hash_bytes=%d plain_hash_bytes=%d\n", messageID, len(dl.GetMediaKey()), len(dl.GetFileEncSHA256()), len(dl.GetFileSHA256()))
-		}
-		s.recordMediaFailure(messageID, err)
-		s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": messageID, "chatId": chatID, "status": "failed"}})
+		s.failDownload(messageID, chatID, "download", err)
 		return nil, err
 	}
 	if filename == "" {
@@ -115,9 +110,7 @@ func (s *Service) downloadMediaAttempt(messageID, chatID string, dl whatsmeow.Do
 	}
 	row, err := s.store.MediaReady(messageID, mimeType, filename, path, size)
 	if err != nil {
-		log.Printf("[media] database update failed message=%s: %v\n", messageID, err)
-		s.recordMediaFailure(messageID, err)
-		s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": messageID, "chatId": chatID, "status": "failed"}})
+		s.failDownload(messageID, chatID, "cache", err)
 		return nil, err
 	}
 	s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": messageID, "chatId": chatID, "media": row}})
@@ -127,4 +120,10 @@ func (s *Service) recordMediaFailure(id string, cause error) {
 	if err := s.store.MediaFailed(id, cause); err != nil {
 		log.Printf("[media] save failure message=%s: %v", id, err)
 	}
+}
+
+func (s *Service) failDownload(id, chat, stage string, err error) {
+	log.Printf("[media] event=failed stage=%s message=%s error=%q", stage, id, err)
+	s.recordMediaFailure(id, err)
+	s.bus.Publish(buspkg.Event{Type: "media", Data: map[string]any{"messageId": id, "chatId": chat, "status": "failed"}})
 }

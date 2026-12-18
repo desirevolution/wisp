@@ -100,39 +100,6 @@ func mediaMeta(m whatsmeow.DownloadableMessage) (string, string) {
 	}
 	return "application/octet-stream", ""
 }
-func mediaKey(dl whatsmeow.DownloadableMessage) []byte {
-	switch m := dl.(type) {
-	case *waE2E.ImageMessage:
-		return m.GetMediaKey()
-	case *waE2E.VideoMessage:
-		return m.GetMediaKey()
-	case *waE2E.AudioMessage:
-		return m.GetMediaKey()
-	case *waE2E.DocumentMessage:
-		return m.GetMediaKey()
-	case *waE2E.StickerMessage:
-		return m.GetMediaKey()
-	default:
-		return nil
-	}
-}
-func mediaDirectPath(dl whatsmeow.DownloadableMessage) string {
-	switch m := dl.(type) {
-	case *waE2E.ImageMessage:
-		return m.GetDirectPath()
-	case *waE2E.VideoMessage:
-		return m.GetDirectPath()
-	case *waE2E.AudioMessage:
-		return m.GetDirectPath()
-	case *waE2E.DocumentMessage:
-		return m.GetDirectPath()
-	case *waE2E.StickerMessage:
-		return m.GetDirectPath()
-	default:
-		return ""
-	}
-}
-
 func setDirectPath(dl whatsmeow.DownloadableMessage, path string) bool {
 	switch m := dl.(type) {
 	case *waE2E.ImageMessage:

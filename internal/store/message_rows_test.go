@@ -74,3 +74,24 @@ func TestMessageOrderAcrossCursor(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryBoundaryWrite(t *testing.T) {
+	s := contextStore(t)
+	if _, err := s.DB.Exec("INSERT INTO chats(id,type,created_at,updated_at) VALUES('c','private',1,1)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{true, false} {
+		if err := s.SetHistoryExhausted("c", want); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.HistoryExhausted(t.Context(), "c"); err != nil || got != want {
+			t.Fatal(got, err)
+		}
+	}
+	if _, err := s.DB.Exec("CREATE TRIGGER reject_boundary BEFORE UPDATE OF history_exhausted ON chats BEGIN SELECT RAISE(FAIL,'blocked'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetHistoryExhausted("c", true); err == nil {
+		t.Fatal("lost write error")
+	}
+}

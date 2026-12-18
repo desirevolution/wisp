@@ -3,6 +3,7 @@ package whatsapp
 import (
 	"context"
 	"log"
+	"log/slog"
 	"sort"
 	"time"
 
@@ -21,7 +22,7 @@ func (s *Service) onHistory(e *events.HistorySync) {
 	onDemand := e.Data.GetSyncType() == waHistorySync.HistorySync_ON_DEMAND
 	if names := e.Data.GetPushnames(); len(names) > 0 {
 		s.client.DangerousInternals().HandleHistoricalPushNames(context.Background(), names)
-		log.Printf("[history-names] applied pushnames=%d\n", len(names))
+		slog.Debug("[history-names]", "event", "applied", "count", len(names))
 	}
 	if !onDemand {
 		s.setSync(true, "importing_history")

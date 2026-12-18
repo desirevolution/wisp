@@ -63,9 +63,7 @@ func (s *Service) onPushName(e *events.PushName) {
 	if !e.JIDAlt.IsEmpty() {
 		_ = s.store.AddAlias(e.JIDAlt.String(), jid.String(), jidKind(e.JIDAlt))
 	}
-	if err := s.store.UpdateChatName(jid.String(), s.contactName(ctx, jid, e.NewPushName)); err == nil {
-		s.bus.Publish(buspkg.Event{Type: "metadata", Data: map[string]any{"reason": "push_name", "chatId": jid.String()}})
-	}
+	s.updateChatName(jid.String(), s.contactName(ctx, jid, e.NewPushName), "push_name")
 }
 
 func (s *Service) onGroupInfo(e *events.GroupInfo) {
@@ -77,7 +75,13 @@ func (s *Service) onGroupInfo(e *events.GroupInfo) {
 	s.groupMu.Lock()
 	s.groupNames[key] = name
 	s.groupMu.Unlock()
-	if err := s.store.UpdateChatName(key, name); err == nil {
-		s.bus.Publish(buspkg.Event{Type: "metadata", Data: map[string]any{"reason": "group_name", "chatId": key}})
+	s.updateChatName(key, name, "group_name")
+}
+
+func (s *Service) updateChatName(chat, name, reason string) {
+	if err := s.store.UpdateChatName(chat, name); err != nil {
+		log.Printf("[metadata] event=update_failed reason=%s error=%q", reason, err)
+		return
 	}
+	s.bus.Publish(buspkg.Event{Type: "metadata", Data: map[string]any{"reason": reason, "chatId": chat}})
 }

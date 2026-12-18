@@ -54,7 +54,9 @@ func mediaTestService(t *testing.T) (*Service, *fakeMedia, *waE2E.ImageMessage) 
 }
 func TestMediaRetryIsBoundedAndPreservesDescriptor(t *testing.T) {
 	s, f, d := mediaTestService(t)
-	s.downloadMediaAttempt("m", "group@g.us", d, true)
+	if _, err := s.downloadMediaAttempt("m", "group@g.us", d, true); !errors.Is(err, ErrMediaRetryPending) {
+		t.Fatal(err)
+	}
 	if f.requests != 1 || f.downloads != 1 {
 		t.Fatal(f)
 	}

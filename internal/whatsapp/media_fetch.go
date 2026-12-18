@@ -2,10 +2,13 @@ package whatsapp
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"os"
 	"wisp/internal/store"
 )
+
+// ErrMediaRetryPending means WhatsApp has been asked for a fresh media path.
+var ErrMediaRetryPending = errors.New("waiting for WhatsApp media retry")
 
 type mediaFetchJob struct {
 	done chan struct{}
@@ -100,7 +103,7 @@ func (s *Service) finishMediaFetch(messageID string, job *mediaFetchJob, row *st
 
 func (s *Service) fetchMedia(messageID string) (*store.MediaRow, error) {
 	if s.mediaRetryActive(messageID) {
-		return nil, fmt.Errorf("waiting for WhatsApp media retry")
+		return nil, ErrMediaRetryPending
 	}
 	row, err := s.store.MediaByMessage(messageID)
 	if err != nil {
@@ -126,9 +129,12 @@ func (s *Service) mediaFetchResult(messageID string) (*store.MediaRow, error) {
 	}
 	if row.Status != "ready" || !row.Path.Valid {
 		if row.Error.Valid && row.Error.String != "" {
-			return nil, fmt.Errorf("%s", row.Error.String)
+			return nil, errors.New(row.Error.String)
 		}
-		return nil, fmt.Errorf("media download did not become ready")
+		if row.Status == "pending" {
+			return nil, ErrMediaRetryPending
+		}
+		return nil, errors.New("media download did not become ready")
 	}
 	return row, nil
 }
@@ -141,7 +147,7 @@ func (s *Service) RetryMedia(messageID string) error {
 	// The pending receipt guards the asynchronous refresh. If sending it
 	// fails, keep ownership until the fallback download has finished.
 	if s.mediaRetryActive(messageID) {
-		s.finishMediaFetch(messageID, job, nil, fmt.Errorf("waiting for WhatsApp media retry"))
+		s.finishMediaFetch(messageID, job, nil, ErrMediaRetryPending)
 		return nil
 	}
 	dl, err := s.mediaDownloadable(messageID)

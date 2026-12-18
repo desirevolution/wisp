@@ -131,7 +131,9 @@ func TestHistoryGapStopsAtTwelvePages(t *testing.T) {
 	if !h.repair(t.Context(), "c", 50) || calls != 12 {
 		t.Fatal(calls)
 	}
-	s.store.SetHistoryExhausted("c", true)
+	if err := s.store.SetHistoryExhausted("c", true); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := h.olderPage(t.Context(), "c", "low", 1, 50, historyBudget); err != nil || calls != 12 {
 		t.Fatal(calls, err)
 	}
