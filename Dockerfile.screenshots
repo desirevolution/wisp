@@ -1,7 +1,7 @@
 # Match the project's Node version and the Playwright version in package-lock.json.
 FROM node:26-bookworm-slim AS node
 # Keep this tag identical to the playwright version in package.json.
-FROM mcr.microsoft.com/playwright:v1.66.0-noble
+FROM mcr.microsoft.com/playwright:v1.66.1-noble
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
