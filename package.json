@@ -22,7 +22,7 @@
     "@biomejs/biome": "2.3.8",
     "happy-dom": "21.0.4",
     "playwright": "1.66.1",
-    "typescript": "5.9.3",
+    "typescript": "7.1.2",
     "vite": "8.4.2"
   },
   "description": "A lightweight self-hosted WhatsApp companion"
